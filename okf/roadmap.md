@@ -241,6 +241,112 @@ question #17's lean — the reduce contract's `"i:j"` form).
 6. **The piano-roll face** — VLS's signature face, on Maiz's face API (its
    phase-4 proving face); `midi`/`sequence` editing lands here (#13 decides).
 
+# The audio-library era (called 2026-11-22) — VLS becomes the family's sound
+
+The author: *"VLS should be an audio library first … VLS will be our audio library
+going forward for any void based thing that wants to use it … THIS is when we are
+starting the process to really becoming our own thing."* The studio becomes one
+client of `vls_audio` (`native/audio/`) beside games, scripts and agents. Design:
+[VLS is an audio library first](/concepts/audio-library.md) and
+[the device layer](/concepts/device-layer.md). This direction re-sequences the
+feature freeze: the native build order's milestone 4 (the streaming engine) moved to
+the front because every consumer is waiting on it; C1–C3 stay open (below).
+
+**Built 2026-11-22 (A1–A6):**
+
+- **A1 — the streaming engine** ✅ `native/audio/src/engine.cpp`: snapshot → program
+  at load, a lock-free audio thread, slots in lock step, live replace with a
+  crossfade, controls smoothed per block, events quantized to the transport, cues on
+  the bar, seamless loop renders, the tier-3 limiter. *Milestone 4, done as a library.*
+- **A2 — the device layer** ✅ first-party WASAPI and null; miniaudio as the
+  compatibility backend for every other platform. Verified on real hardware.
+- **A3 — the host session, the verb table, the C ABI, `vls`** ✅ (`describe`,
+  `vls serve` for process hosts).
+- **A4 — the reference keeps up** ✅ envelope, noise, filters, `world-in`,
+  `event-in`, bindings, per-output gain, the loop render and `python -m voidloops
+  snapshot|render|play` in the Python reference; `voidloops/native.py`; parity
+  tests at 16-bit resolution. Four reference bugs fixed on the way.
+- **A5 — the native compile, first slice** ✅ `native/src/compile.cpp` (milestone 3
+  minus Loops and midi-in).
+- **A6 — the studio plays** ✅ the shell's audio panel: device picker, transport
+  (Space), master, meters, world-control sliders and event buttons (audition what a
+  game will do), bounce to WAV; edits while playing are heard on the loop.
+
+**Built 2026-11-22, second round — the core, then the world (author: "make sure we
+have the core down first! fundamentals are key"):**
+
+- **F1 — the processor graph** ✅ snapshots carry a `graph`; nodes with ports run
+  once per block in topological order; a mix is a real bus; an extensible
+  processor registry; a sidechain compressor. Reference and engine both, held equal.
+- **F2 — patches and instances** ✅ templates spawned many times; recycled slots;
+  free-running and transport clocks; virtual instances; live redefine.
+- **F3 — local controls** ✅ per instance, shadowing globals, resolved local-first.
+- **F4 — N channels and placement** ✅ up to 32 output channels; a 2×N matrix per
+  instance; the device layer pulls N and folds.
+- **F5 — groups** ✅ gains and readable levels.
+- **F6 — buses and sends** ✅ `bus-in` patches are buses; one shared room
+  instead of a reverb per emitter (0.9x → 4.1x real time at 200 emitters).
+- **W1 — the world audio mixer** ✅ emitters and listeners (attached or fixed
+  speaker layouts), distance, spread, beds, perceptions as locals, the budget,
+  ducking, world properties, shared rooms; `world.*` verbs; a world view in the
+  studio. See [world mixer](/concepts/world-mixer.md).
+
+**Built 2026-11-22, third round — the author's answers to #24–#26:**
+
+- **T1 — music theory** ✅ keys, modes, progressions, moods as a valence/energy
+  plane, arpeggios, melodies that come home, basslines, pads, motifs; `theory.*`.
+- **T2 — music by mood** ✅ `music.mood` brings a composed piece in on the bar
+  (the transport takes its tempo and grid there); `music.motif` in key, on the beat,
+  once.
+- **R1 — world rules** ✅ rules as data, defaults with music theory, client
+  overrides; `rules.*`; authored and managed in the studio.
+- **H1 — individual and communal hearing** ✅ ear cues (interaural time, head
+  shadow, a darker back) for individual pairs; no hard panning for communal ones;
+  a per-channel delay/shade primitive in the engine.
+- **G3 — the studio** ✅ Theory panel (mood plane, key, mode; audition, or write a
+  melody/arpeggio/bass/chords into the selected sequence) and Rules panel.
+
+**Next, in order:**
+
+- **A7 — Void Squid's audio seam**: Squid names the seam, VLS is its default; the
+  character studio's `sky/mixer.cpp` retires onto slots + controls + event-in patches (its
+  wind, footsteps and animal calls become VLS patches). The measurements Click asked
+  for: event→sound latency, on-beat landing, no zipper, CPU per voice.
+- **R2 — rules persist with the client**: the studio saves its rules in the
+  project; a game ships its own.
+- **H2 — communal alignment**: per-pole delays from the source (the precedence
+  effect) using the per-channel delay primitive, with longer delay lines.
+- **L1 — Latin OS's sound system**: the multi-client server (#24's decision):
+  applications as clients of one engine, per-client namespaces, the system's own
+  rules (focus ducking, notifications), a LITO device backend.
+- **F7 — parallel rendering** when a world needs more than one core (instances are
+  independent until buses).
+- **W2 — the world, refined**: elevation and HRTF for headphones, Doppler,
+  occlusion, regions that set properties, distance-driven sends, a compressor
+  glyph with a port-aware compile.
+- **A8 — first-party Linux** (ALSA, then PipeWire): the second rung of the ladder;
+  Mago already builds us on Ubuntu.
+- **A9 — the sample library on Void Rancho**: LMMS's corpus and a person's folders as
+  runes with blobs, queried by tag; ogg decoding natively.
+- **A10 — the native compile completes milestone 3**: Loops (onto Core's
+  `box.compose`, through the message channel — L1) and midi-in.
+- **A11 — input**: capture streams, a mic/line `audio-in`, MIDI devices into
+  `event-in`.
+- **A12 — the model half of the API**: Maiz headless (`vls_headless`) with a musical
+  action vocabulary over the patch (catch-up C2), so "set up a looping drum pattern"
+  has instruments to reach for, and the audio verbs are its declared effects.
+- Then the native build order resumes: VSTs natively (milestone 5), the piano roll
+  (6), LAN collaboration (C3) with the shared clock (#19).
+
+**L1 (recorded 2026-11-22):** Core 0.2.15 reserves `/` in rune names for its
+composition namespace, so `_expand_loops` now names spliced runes `<loop>~<inner>`.
+Core's `box.compose` is the data-form expansion `_expand_loops` was the reference
+case for; moving onto it is a behavioral refactor of an agreed contract, so it goes
+through the message channel first (`../VoidCore/MESSAGE_FOR_VOIDCORE_vls-loops-and-box-compose-2026-11-22.md`).
+
+**The catch-up items, re-sequenced, not dropped:** C1 (declare the glyph set into the
+document) is small and should land with A10; C2 is A12; C3 follows milestone 5.
+
 # Deferred / research
 
 * **The live [reverse/reference node](/concepts/reverse-and-reference.md)** — north star;

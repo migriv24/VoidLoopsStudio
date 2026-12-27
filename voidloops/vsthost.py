@@ -38,6 +38,12 @@ import subprocess
 import time
 from pathlib import Path
 
+if os.name != "nt":
+    # VST hosting rides LMMS's Windows RemoteVstPlugin.exe (kernel32 semaphores and
+    # shared memory). Off Windows the module refuses at import with a sentence, so a
+    # caller (or pytest.importorskip) can tell "not here" from "broken".
+    raise ImportError("voidloops.vsthost hosts VSTs through LMMS's Windows "
+                      "RemoteVstPlugin.exe and is Windows-only")
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 _PAGE_READWRITE = 0x04
@@ -45,7 +51,8 @@ _FILE_MAP_ALL = 0x000F001F
 _ERROR_ALREADY_EXISTS = 183
 _INFINITE = 0xFFFFFFFF
 
-LMMS_DIR = Path("C:/Program Files/LMMS")
+LMMS_DIR = Path(os.environ.get("VLS_LMMS_DIR")
+                or Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "LMMS")
 REMOTE_EXE = LMMS_DIR / "plugins" / "RemoteVstPlugin.exe"      # 64-bit
 REMOTE_EXE_32 = LMMS_DIR / "plugins" / "32" / "RemoteVstPlugin32.exe"
 

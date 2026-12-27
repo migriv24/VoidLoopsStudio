@@ -16,6 +16,225 @@ answers get folded into the concepts and cleared from here.
 
 # Open
 
+## 27. Are "song" and "soundscape" two nouns, or one mode? — DECIDED (author, 2026-11-22)
+
+> **Answer:** two top-level nouns with their own verbs — `song.*` and
+> `soundscape.*` — over one shared engine. The noun names authoring intent; the
+> engine stays one. **Folded into:**
+> [song and soundscape](/concepts/song-and-soundscape.md).
+
+(The question as asked:)
+
+Context: the author's Premiere/After Effects analogy — both make video, neither
+is a parent of the other. The engine already has `Transport` vs `Free` clocks,
+events, controls, rules and cues, so the distinction is authoring intent, not
+engine capability. For the CLI that agents drive, the question is whether the
+two words are (a) two top-level nouns with their own verbs (`song.*`,
+`soundscape.*`), (b) one composition with a `mode` flag, or (c) no new nouns at
+all — just conventions over the existing verb table.
+
+**Lean: (a)** — two nouns for authoring/CLI vocabulary over one shared engine
+and one project container. The noun names intent; the engine stays one.
+
+## 28. What is the real discriminator — time, or responsiveness? — DECIDED (author, 2026-11-22)
+
+> **Answer:** time anchor is the line; responsiveness follows from it. A song
+> anchors its moments to transport position ("X at Y"); a soundscape anchors
+> its moments to world state and events ("when X, do Y"). Responsiveness is a
+> spectrum — adaptive music is responsive and still a song, a scheduled parade
+> is fixed and still a soundscape. **Folded into:**
+> [song and soundscape](/concepts/song-and-soundscape.md).
+
+(The question as asked:)
+
+Context: the author floated "interaction and response," then "time." Research:
+adaptive game music (iMUSE: horizontal re-sequencing, vertical layering) is
+responsive yet still a song; Brian Eno's generative music is responsive and
+soundscape-like; a theme park's parade is scheduled yet lives in a soundscape.
+Neither axis alone separates cleanly.
+
+**Lean: the primary anchor is the line** — a song anchors moments to transport
+position ("X at Y"); a soundscape anchors moments to world state and events
+("when X, do Y"). Responsiveness follows: a song varies around a fixed timeline;
+a soundscape has no fixed timeline to vary.
+
+## 29. Is a song bounded, and a soundscape unbounded? — DECIDED (author, 2026-11-22)
+
+> **Answer:** yes — a song is bounded or looping; a soundscape is unbounded. The
+> CLI differs accordingly: `song` has play/stop/seek/duration; `soundscape` has
+> start/stop with no seek or length. **Folded into:**
+> [song and soundscape](/concepts/song-and-soundscape.md).
+
+(The question as asked:)
+
+Context: [time without a timeline](/concepts/time-without-timeline.md) already
+says looping is the default and a fixed-length song is the special case; the
+render domain gates export by a duration. A bounded/unbounded split gives the
+CLI different verbs: `song` has play/stop/seek/duration; `soundscape` has
+start/stop and no seek.
+
+**Lean: yes** — a song is bounded or looping (a cycle, or a section sequence with
+a shape); a soundscape is unbounded (runs until its world stops). That is the
+practical CLI difference between the two nouns.
+
+## 30. How do we name the sync topologies? (individual is not solitary) — DECIDED (author, 2026-11-22)
+
+> **Answer:** two independent flags — `hearing` (individual | communal) ×
+> `world.shared` (solo | shared) — four cells, no new single mode. Solo +
+> individual stays today's default. **Folded into:**
+> [song and soundscape](/concepts/song-and-soundscape.md).
+
+(The question as asked:)
+
+Context: the author — individualistic audio can have many people synced:
+everyone in the same world, different positions, the same moment. #25 defined
+individual vs communal output; [collaboration](/concepts/collaboration.md) §5 and
+#19 separate editing-together from jamming. Two independent axes: output mode
+(individual/communal) × world sharing (solo/shared), giving four cells.
+
+**Lean: name the four cells as two flags, not one mode** — `hearing`
+(individual/communal) × `world.shared` (solo/shared). Shared-individual
+(multiplayer headphones: shared world + clock, local render) is the case to name
+first, beside shared-communal (a park's zones).
+
+## 31. Is the shared clock a song concept, a soundscape concept, or both? — DECIDED (author, 2026-11-22)
+
+> **Answer:** both, as two different primitives — a shared transport (tempo +
+> beat origin + offset estimate) for songs; shared world state + event log +
+> wall-clock for soundscapes. **Folded into:**
+> [song and soundscape](/concepts/song-and-soundscape.md).
+
+(The question as asked:)
+
+Context: #19 frames the shared clock as jamming — the same bar at the same
+moment (a song). A soundscape syncs by shared world state plus an event log, and
+scheduled moments (a parade at 2pm) need a shared wall-clock.
+
+**Lean: both, as two primitives** — a shared transport (tempo + beat origin +
+offset estimate) for songs; shared world state + event log + wall-clock for
+soundscapes. The transport is one kind of shared state, not the whole of sync.
+
+## 32. Which words become top-level nouns for agents, and which stay conventions? — DECIDED (author, 2026-11-22)
+
+> **Answer:** song and soundscape are the only new nouns. Sfx stays a
+> convention (a patch with `event-in`; the verb is `event {name}`);
+> stem/bed/motif/sting stay as they are; "voice" is deferred until a client
+> needs it. **Folded into:**
+> [song and soundscape](/concepts/song-and-soundscape.md).
+
+(The question as asked:)
+
+Context: the CLI is how agents construct audio; the verb table (`describe`) is
+the vocabulary. Candidates: song, soundscape, sfx, voice, stem, bed, motif,
+sting, music. Some already exist (stem = an instance/group; bed = `spatial:
+false`; motif/sting = theory), some are new (song, soundscape), one is ambiguous
+("voice": singing stem / synth voice / dialogue).
+
+**Lean:** adopt song and soundscape as nouns; keep sfx a convention (a patch
+with `event-in`; the verb stays `event {name}`); keep stem/bed/motif/sting as
+they are; defer "voice" until a client needs it. See
+[song and soundscape](/concepts/song-and-soundscape.md).
+
+## 33. What holds a song and a soundscape together in one project? — DECIDED (author, 2026-11-22)
+
+> **Answer:** a dedicated container noun — **composition** — introduced now. A
+> composition holds one world (the soundscape) and one or more transports
+> (songs), which route into each other (a song's stem as an emitter in the
+> world; a world's bed as a stem in a song). "Project" stays the document;
+> "composition" is the musical container. **Folded into:**
+> [song and soundscape](/concepts/song-and-soundscape.md).
+
+(The question as asked:)
+
+Context: neither is parent/child — a song can contain a soundscape bed, a
+soundscape can contain music. So what is the container? Candidates: the project,
+the session, the world, or a new "composition" noun.
+
+**Lean: the project/session is the neutral container** — it may hold one world
+(the soundscape) and one or more transports (songs), which route into each other
+(a song's stem as an emitter in the world; a world's bed as a stem in a song).
+No new container noun until a second one is actually needed.
+
+## 26. Where do a world's rules live? — DECIDED (author, 2026-11-22)
+
+> **Answer:** with whatever client uses the library; the GUI makes them too; the
+> library ships basic default rules a client can override, carrying convenient
+> music theory (happy/sad arpeggios and melodies, and default ones). **Built:**
+> [world rules](/concepts/world-rules.md), [music theory](/concepts/music-theory.md).
+
+(The question as asked:)
+
+The world mixer's policies today are code with parameters: a budget, ducking rules,
+rolloff models. A theme park will want rules a person writes ("when the parade is
+within 50 m of a zone, lower its ambience and raise the band"). Two homes: (a) more
+verbs and parameters in the World; (b) rules as data over the world's state —
+Void Allomone's derive-only annotations are exactly "N sources state what should be
+true about a set of subjects". **Lean: (b), when the first such rule is asked for**;
+until then keep the World's policies few and orthogonal.
+
+## 25. Is the world 3D for headphones? — DECIDED (author, 2026-11-22)
+
+> **Answer:** audio construction is either **individual** (headphones, TVs and
+> personal systems that mimic them) or **communal** (an audience, speakers for a
+> crowd), all in one world; optimize for headphones and two speakers now.
+> **Built:** listener `hearing` with ear cues for individual pairs and narrowed
+> panning for communal ones ([world mixer](/concepts/world-mixer.md)). HRTF for
+> elevation remains a refinement of the individual placement.
+
+(The question as asked:)
+
+Attached layouts place by azimuth only: a sound above you is in the middle. For
+VR and headphones, elevation wants HRTF (a per-ear filter pair per direction).
+**Lean: an `hrtf` listener mode as a W2 refinement** — the abstraction (a listener
+is how sound reaches someone) does not change, only its placement function.
+
+## 24. Is VLS Latin OS's system audio, or a client of it? — DECIDED (2026-11-22)
+
+> **Answer (author: "ideally, VLS is our main sound system for latinOS"; "you
+> decide"):** **VLS is Latin OS's main sound system** — reading (b). One engine is
+> the system mixer; applications are its clients (each app's sounds are instances
+> and groups in one shared world, its rules the app's own); Latin OS supplies the
+> device backend (LITO behind `vls/device.hpp`). Not built now: the multi-client
+> server (applications in separate processes over a socket, per-client namespaces
+> and permissions) is a milestone of its own; `vls serve` is its seed, and nothing
+> in the engine forecloses it. Recorded for Latin OS in its inbox.
+
+(The question as asked:)
+
+The author: *"We may even eventually use VLS for our core audio component in
+LatinOS. However, that might involve something different."* Two readings. (a) VLS
+stays an application-level library and Latin OS provides a device backend (a LITO
+backend behind `vls/device.hpp`, like WASAPI is today). (b) VLS's engine becomes the
+system mixer — every application's sound is a slot in one engine. **Lean: (a) now,
+keep (b) open.** The device interface is written so (a) costs one backend, and
+nothing in the engine forecloses (b): slots already are "many independent sources
+mixed in lock step". See [device layer](/concepts/device-layer.md).
+
+## 23. How does a game get its snapshots? (2026-11-22)
+
+A game loads compiled snapshots. Today they come from the Python reference
+(`python -m voidloops snapshot`) or the native compile (no Loops or midi-in yet).
+**Lean: the native compile, once A10 lands** — then a game links `vls_audio` plus
+the compile and ships `.vlp.json` projects, never JSON snapshots; until then the
+Python CLI is the build step (the character studio's toolchain already is).
+
+## 22. Link or process for Void Squid? (2026-11-22)
+
+Squid asked (2026-10-13) whether it could start VLS as a process. Both exist now:
+link `vls_audio_static` (C++, events by id; WASAPI shared mode runs ~10 ms periods in a
+22 ms buffer here — event-to-sound latency is unmeasured, the character studio's test to run), or `vls serve`
+(a line protocol over stdin/stdout). **Lean: link for games** (events at frame
+rate, no pipe latency), the process for the studio and scripts that drive audio
+from outside. Reply left in `../VoidSquid`.
+
+## 21. Own every backend, or keep a compatibility layer? (2026-11-22)
+
+"Becoming our own thing" argues for first-party backends everywhere; "play on
+anything" today argues for miniaudio covering what we have not written. **Lean:
+both, as a ladder** — first-party where the family runs (Windows done; Linux next,
+then Android and Apple), the compatibility layer for the long tail until each rung
+replaces it, then default it off. See [device layer](/concepts/device-layer.md).
+
 ## 20. What is a phone for, first? (2026-10-04)
 
 Context: [collaboration](/concepts/collaboration.md) §6. Void Maiz has a touch

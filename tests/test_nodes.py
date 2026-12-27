@@ -38,7 +38,9 @@ def test_create_nodes_with_typed_content():
         # numbers land as real ints (setjson), strings as strings (set)
         assert nodes["clock1"]["content"]["rate"] == 96
         assert nodes["sequencer1"]["content"]["length"] == 384
-        assert nodes["osc1"]["content"] == {"wave": "saw", "tuning": 0}
+        # the envelope/pan fields (2026-11-22) exist and stay unset unless given
+        assert {k: v for k, v in nodes["osc1"]["content"].items() if v != ""} ==             {"wave": "saw", "tuning": 0}
+        assert {"attack", "decay", "sustain", "release", "pan"} <= set(nodes["osc1"]["content"])
 
 
 def test_add_node_rejects_bad_kind_and_field():

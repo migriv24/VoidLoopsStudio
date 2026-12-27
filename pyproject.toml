@@ -15,6 +15,9 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# `flp_to_midi.py` prefers flpkit + mido; PyFLP is the read-only fallback and
+# is only used when flpkit is missing or cannot parse a file.
+flp = ["mido>=1.3", "flpkit>=0.9", "PyFLP>=2.2"]
 
 [tool.setuptools.packages.find]
 include = ["voidloops*"]

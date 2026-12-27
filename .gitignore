@@ -25,3 +25,6 @@ MESSAGE_FOR_*.md
 REPORT_FROM_*.md
 .private-terms
 .claude/settings.local.json
+
+# A Void Fruta swarm's orchard: it quotes whole files and this machine's paths.
+*.orchard.*

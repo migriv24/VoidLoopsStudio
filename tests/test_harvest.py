@@ -15,7 +15,7 @@ from voidloops import VoidLoopsProject, compile_render
 from voidloops.backend import render_samples
 from voidloops.midi import read_midi_notes
 
-LMMS = Path("C:/Users/migri/Documents/Projects/lmms")
+LMMS = Path(__file__).resolve().parents[2] / "lmms"   # the family sibling clone
 
 
 def _write_test_midi(path: Path) -> Path:

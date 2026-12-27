@@ -53,6 +53,21 @@ at this stage). Honesty convention (inherited from Void Core): every concept is
 
 # Concepts — the vocabulary
 
+VLS as the family's audio library (2026-11-22 →):
+
+* [VLS is an audio library first](/concepts/audio-library.md) - **the frame now**: the studio is one client of `vls_audio`; slots, controls, events, cues; one verb table everywhere
+* [The processor graph](/concepts/processor-graph.md) - how a patch runs: nodes, ports, buses, sidechains, the processor registry, sends between instances
+* [One score on a shared clock](/concepts/shared-clock.md) - **current 2026-11-25**: seek moves the transport and enters sounding notes part-way; shared_phase and start_s for Free instances; the host's day (set_hours); a late joiner renders the same samples
+* [The world audio mixer](/concepts/world-mixer.md) - emitters and listeners (ears or a park's speakers), individual and communal hearing, perceptions, the budget, groups, ducking, shared rooms
+* [Individual and communal output](/concepts/output-modes.md) - the two output modes, the inputs and their defaults (empty world, center position), and the boundary: VLS takes world and position data as inputs and never owns them
+* [Song and soundscape](/concepts/song-and-soundscape.md) - the two authoring intents over one engine (transport-position vs world-state), the vocabulary around them, and the sync topologies
+* [Leitmotif](/concepts/leitmotif.md) - reusable musical identities: base and derived motifs, the transformations that keep identity while changing key/mode/tempo/meter/timbre, and transition quality measured with mathematical music theory
+* [The project database](/concepts/project-database.md) - leitmotifs, variations and soundscapes as Rancho-compatible declared-glyph runes in the project state, and the Leitmotif tab that authors them
+* [World rules](/concepts/world-rules.md) - when the world is so, do these verbs: data, defaults a client overrides, authored in the studio
+* [Music theory](/concepts/music-theory.md) - keys, progressions, moods on a valence/energy plane, generated melodies, arpeggios and motifs; music by mood
+* [The device layer](/concepts/device-layer.md) - sound on anything: our interface, OS backends behind it, the ownership ladder
+* [The family, read for audio](/references/family-2026-11.md) - every Void project and what it means for the audio library
+
 The node paradigm (post-pivot):
 
 * [The node graph](/concepts/node-graph.md) - **the central concept**: the project is a signal-flow graph of coarse nodes

@@ -6,14 +6,15 @@
   "version": "0.0.1",
   "license": "MIT",
   "repository": "https://github.com/migriv24/VoidLoopsStudio",
-  "description": "A node-based DAW: the project is a Void Core mantle drawn as a dataflow graph on Void Maiz, and the host computes the audio. Native C++20 shell in native/; the Python prototype in voidloops/ is the reference implementation.",
-  "status": "concept",
+  "description": "The Void family's audio library, and the node-based studio built on it. vls_audio (native/audio/, C++20 behind a C ABI, no Void Core or Maiz dependency) runs compiled patches as processor graphs: patches spawned as any number of instances with their own clocks and local controls, N output channels, groups, buses and sends; and a world audio mixer on top (emitters and listeners - ears or a park's speaker poles - with distance, perceptions, a voice budget and ducking). First-party WASAPI/null device backends and a miniaudio compatibility backend. The studio (native/, on Void Maiz) is one client; the Python prototype in voidloops/ is the reference implementation and the behavioral spec.",
+  "status": "alpha",
   "version_sources": [
     "pyproject.toml"
   ],
   "requires": [
     {
       "name": "voidcore",
+      "repository": "https://github.com/migriv24/void-core",
       "kind": "runtime",
       "version": ">=0.2.14",
       "sibling": "../VoidCore",
@@ -25,6 +26,7 @@
     },
     {
       "name": "voidmaiz",
+      "repository": "https://github.com/migriv24/VoidMaiz",
       "kind": "runtime",
       "version": "*",
       "sibling": "../VoidMaiz",
@@ -34,6 +36,7 @@
     },
     {
       "name": "voidallomone",
+      "repository": "https://github.com/migriv24/VoidAllomone",
       "kind": "runtime",
       "version": "*",
       "sibling": "../VoidAllomone",
@@ -43,18 +46,61 @@
       "note": "not used directly; compiled into Void Maiz, so a change to it is a rebuild here."
     }
   ],
-  "interacts_with": [],
+  "interacts_with": [
+    {
+      "name": "voidsquid",
+      "kind": "runtime",
+      "seam": "vls-audio",
+      "direction": "outbound",
+      "note": "Squid's audio seam; VLS is its default (2026-11-22). A game links vls_audio_static, or starts `vls serve`. Nothing links yet."
+    },
+    {
+      "name": "latinos",
+      "kind": "application",
+      "seam": "vls-audio",
+      "direction": "outbound",
+      "note": "Decided 2026-11-22: VLS is to be Latin OS's main sound system (apps as clients of one engine; LITO as a device backend). Nothing links yet."
+    }
+  ],
   "provides": {
     "gui": "vls_native",
+    "cli": "vls",
+    "describe": "vls describe",
     "libraries": [
+      "vls_audio",
+      "vls_audio_static",
       "vls_model"
     ],
+    "abi": "c",
+    "header": "native/audio/include/vls/vls.h",
+    "python_package": "voidloops (voidloops.native binds vls_audio)",
     "documents": {
-      "state": "*.native.vlp.json"
+      "state": "*.native.vlp.json",
+      "snapshot": "render snapshot JSON (okf/concepts/audio-library.md)"
     },
+    "effects": [
+      "open",
+      "close",
+      "tone",
+      "load (path)",
+      "render"
+    ],
+    "effects_note": "Every verb `describe` marks device (sound comes out) or file (reads/writes a file). An agent-driven host gates on those.",
     "contracts": {
-      "knowledge_bundle": "okf/"
-    }
+      "knowledge_bundle": "okf/",
+      "verbs": "vls describe"
+    },
+    "headers": [
+      "native/audio/include/vls/vls.h",
+      "native/audio/include/vls/session.hpp",
+      "native/audio/include/vls/engine.hpp",
+      "native/audio/include/vls/world.hpp",
+      "native/audio/include/vls/processor.hpp",
+      "native/audio/include/vls/device.hpp",
+      "native/audio/include/vls/theory.hpp",
+      "native/audio/include/vls/music.hpp",
+      "native/audio/include/vls/rules.hpp"
+    ]
   },
   "vendors": [],
   "platforms": [

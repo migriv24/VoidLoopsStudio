@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import struct
 import wave
+import os
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,60 @@ _ENVELOPE_S = 0.005            # 5 ms attack/release ramp — declick, not an AD
 def _freq(midi_pitch: float) -> float:
     """MIDI pitch → Hz (equal temperament, A4=440=69)."""
     return 440.0 * 2.0 ** ((midi_pitch - 69) / 12.0)
+
+
+def _num(v, default: float) -> float:
+    """A content field as a number. Unset ("" / None) or not a number -> `default`.
+    A SET zero is zero (until 2026-11-22 `float(x or d)` read 0 as unset, so a gain
+    could never reach silence). The native engine reads fields the same way."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return default
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _env_spec(content: dict):
+    """The note envelope: None = the legacy declick (no ADSR field set), else
+    (attack s, decay s, sustain 0..1, release s). Same rule as the engine's."""
+    keys = ("attack", "decay", "sustain", "release")
+    if all(content.get(k) in (None, "") for k in keys):
+        return None
+    return (max(_num(content.get("attack"), _ENVELOPE_S), 0.0),
+            max(_num(content.get("decay"), 0.0), 0.0),
+            min(max(_num(content.get("sustain"), 1.0), 0.0), 1.0),
+            max(_num(content.get("release"), _ENVELOPE_S), 0.0))
+
+
+def _adsr_gains(spec, gate: int, sample_rate: int) -> list[float]:
+    """Per-sample gains for one note of `gate` samples: attack, decay, sustain
+    while held, then the release AFTER note-off. The engine's dsp::Env, exactly."""
+    a, d, sus, r = spec
+    an, dn = int(a * sample_rate), int(d * sample_rate)
+    rn = max(int(r * sample_rate), 1)
+    out, level = [], 0.0
+    for k in range(gate):
+        if k < an:
+            level = k / an
+        elif k < an + dn:
+            level = 1.0 - (1.0 - sus) * (k - an) / dn
+        else:
+            level = sus
+        out.append(level)
+    rel_from = level
+    out.extend(rel_from * (1.0 - j / rn) for j in range(rn))
+    return out
+
+
+def _noise(state: list) -> float:
+    """White noise in [-1, 1): xorshift32 (the engine's generator)."""
+    x = state[0]
+    x ^= (x << 13) & 0xFFFFFFFF
+    x ^= x >> 17
+    x ^= (x << 5) & 0xFFFFFFFF
+    state[0] = x
+    return x / 2147483648.0 - 1.0
 
 
 def _osc_sample(wave_name: str, phase: float) -> float:
@@ -103,9 +158,11 @@ def _render_voice(v: dict, total: int, sample_rate: int) -> list[float]:
     out = [0.0] * total
     ramp = max(int(_ENVELOPE_S * sample_rate), 1)
     content = v["content"] or {}
+    spec = _env_spec(content)
     if kind == "osc":
         wave_name = content.get("wave") or "saw"
-        tuning = float(content.get("tuning") or 0)
+        tuning = _num(content.get("tuning"), 0.0)
+        rng = [0x9E3779B9]
         for n in v["notes"]:
             if n["length_s"] <= 0:
                 continue                       # boundary policy: legal in the model, silent here
@@ -113,42 +170,50 @@ def _render_voice(v: dict, total: int, sample_rate: int) -> list[float]:
             amp = 0.5 * (n.get("velocity", 100) / 127.0)
             first = int(round(n["start_s"] * sample_rate))
             count = int(round(n["length_s"] * sample_rate))
-            for k in range(count):
+            gains = _adsr_gains(spec, count, sample_rate) if spec else None
+            for k in range(len(gains) if gains else count):
                 idx = first + k
                 if not 0 <= idx < total:
-                    continue
-                env = min(k / ramp, (count - 1 - k) / ramp, 1.0)
-                out[idx] += amp * env * _osc_sample(wave_name, f * k / sample_rate)
+                    continue                   # a release past the window is cut, as a note is
+                env = gains[k] if gains else min(k / ramp, (count - 1 - k) / ramp, 1.0)
+                x = _noise(rng) if wave_name == "noise" else \
+                    _osc_sample(wave_name, f * k / sample_rate)
+                out[idx] += amp * env * x
     elif kind in ("sampler", "sample-in"):
         src = v.get("sample") or {}
         path = src.get("path")
         if not path:
             return out                         # unwired/unset sample: silence, not death
         data = _load_sample(path, sample_rate)
-        sgain = float(src.get("gain") or 1)
+        sgain = _num(src.get("gain"), 1.0)
         if kind == "sample-in":                # raw source: the file, once, at t=0
             for i in range(min(len(data), total)):
                 out[i] += data[i] * sgain
         else:                                  # sampler: replay per note, repitched
-            root = int(content.get("root") or 60)
+            root = _num(content.get("root"), 60.0)
             for n in v["notes"]:
                 if n["length_s"] <= 0:
                     continue
                 step = 2.0 ** ((n["pitch"] - root) / 12.0)
                 amp = sgain * (n.get("velocity", 100) / 127.0)
                 first = int(round(n["start_s"] * sample_rate))
-                count = min(int(len(data) / step),
-                            int(round(n["length_s"] * sample_rate)))
+                gate = int(round(n["length_s"] * sample_rate))
+                if spec:                       # ADSR: until the sample ends or the release does
+                    gains = _adsr_gains(spec, gate, sample_rate)
+                    count = min(int(len(data) / step), len(gains))
+                else:                          # legacy: the note or the sample, whichever ends first
+                    gains, count = None, min(int(len(data) / step), gate)
                 for k in range(count):
                     idx = first + k
                     if not 0 <= idx < total:
                         continue
-                    env = min(k / ramp, (count - 1 - k) / ramp, 1.0)
+                    env = gains[k] if gains else min(k / ramp, (count - 1 - k) / ramp, 1.0)
                     out[idx] += amp * env * data[int(k * step)]
     return out
 
 
-def _apply_effect(buf: list[float], fx: dict, sample_rate: int) -> list[float]:
+def _apply_effect(buf: list[float], fx: dict, sample_rate: int,
+                  padded: bool = False) -> list[float]:
     """One effect node over a voice buffer. Native types: `gain` (amount =
     multiplier), `delay` (amount = seconds, feedback = echo decay), `reverb`
     (amount = wet mix 0..1; a small Schroeder network), `limiter` (amount =
@@ -156,32 +221,146 @@ def _apply_effect(buf: list[float], fx: dict, sample_rate: int) -> list[float]:
     if fx.get("kind") == "vst-effect":
         return _vst_effect(buf, fx, sample_rate)
     ftype = (fx.get("type") or "gain").strip()
-    if ftype == "gain":
-        g = float(fx.get("amount") or 1)
+    if ftype == "gain":                        # also a mix hop's gain (kind "mix")
+        g = _num(fx.get("amount"), 1.0)
         return [s * g for s in buf]
     if ftype == "delay":
-        d = max(int(float(fx.get("amount") or 0.25) * sample_rate), 1)
-        fb = min(max(float(fx.get("feedback") or 0.4), 0.0), 0.95)
+        d = max(int(_num(fx.get("amount"), 0.25) * sample_rate), 1)
+        fb = min(max(_num(fx.get("feedback"), 0.4), 0.0), 0.95)
         out = list(buf)
         for i in range(d, len(out)):
             out[i] += fb * out[i - d]
         return out
     if ftype == "reverb":
-        return _reverb(buf, float(fx.get("amount") or 0.3), sample_rate)
+        return _reverb(buf, _num(fx.get("amount"), 0.3), sample_rate,
+                       tail_s=0.0 if padded else 1.2)
     if ftype == "limiter":
-        c = float(fx.get("amount") or 1.0) or 1.0
+        c = _num(fx.get("amount"), 1.0) or 1.0
         return [max(-c, min(c, s)) for s in buf]
+    if ftype == "compressor":
+        return _compressor(buf, None, fx, sample_rate)
+    if ftype in ("lowpass", "highpass", "bandpass"):
+        return _svf(buf, _num(fx.get("amount"), 1000.0), _num(fx.get("feedback"), 0.2),
+                    ftype, sample_rate)
     raise ValueError(f"effect {fx.get('name')}: unknown type {ftype!r} "
-                     f"(trivial backend knows: gain, delay, reverb, limiter)")
+                     f"(the reference knows: gain, delay, reverb, limiter, lowpass, "
+                     f"highpass, bandpass)")
 
 
-def _reverb(buf: list[float], wet: float, sample_rate: int) -> list[float]:
+def _compressor(buf: list, side, fx: dict, sample_rate: int) -> list:
+    """A feed-forward compressor (2026-11-22): `threshold` dB, `ratio`, `attack` /
+    `release` seconds, `makeup` dB. With `side` (a sidechain's summed input) it
+    listens there instead: ducking. The engine's Compressor, the same arithmetic."""
+    thr = _num(fx.get("threshold"), -18.0)
+    ratio = max(_num(fx.get("ratio"), 4.0), 1.0)
+    a = math.exp(-1.0 / (max(_num(fx.get("attack"), 0.01), 1e-5) * sample_rate))
+    r = math.exp(-1.0 / (max(_num(fx.get("release"), 0.15), 1e-5) * sample_rate))
+    makeup = _num(fx.get("makeup"), 0.0)
+    slope = 1.0 - 1.0 / ratio
+    env, out = 0.0, []
+    det = side if side is not None else buf
+    for i, x in enumerate(buf):
+        level = abs(det[i]) if i < len(det) else 0.0
+        env = a * env + (1 - a) * level if level > env else r * env + (1 - r) * level
+        over = 20.0 * math.log10(env + 1e-12) - thr
+        gdb = (-over * slope if over > 0 else 0.0) + makeup
+        out.append(x * 10.0 ** (gdb / 20.0))
+    return out
+
+
+def _render_graph(snapshot: dict, full: int, total: int, sample_rate: int) -> list:
+    """The snapshot's processor graph, in topological order: generators render
+    their voices, every other node sums its edges (per port) and runs. The sum of
+    the outputs is the mix. The engine's graph, the same semantics."""
+    graph = snapshot["graph"]
+    gen_voice = {}
+    for v in snapshot["voices"]:
+        gen_voice.setdefault(v["generator"], v)
+    by_id = {n["id"]: n for n in graph["nodes"]}
+    order_ix = {n["id"]: i for i, n in enumerate(graph["nodes"])}
+    preds = {n: {"in": [], "side": []} for n in by_id}
+    succ = {n: [] for n in by_id}
+    indeg = {n: 0 for n in by_id}
+    for e in graph["edges"]:
+        preds[e["to"]].setdefault(e.get("port", "in"), []).append(e["from"])
+        succ[e["from"]].append(e["to"])
+        indeg[e["to"]] += 1
+    order = []
+    ready = sorted((n for n in by_id if indeg[n] == 0), key=lambda m: order_ix[m])
+    while ready:
+        n = ready.pop(0)
+        order.append(n)
+        for w in succ[n]:
+            indeg[w] -= 1
+            if indeg[w] == 0:
+                ready.append(w)
+                ready.sort(key=lambda m: order_ix[m])
+    if len(order) != len(by_id):
+        raise ValueError("the graph has a cycle")
+    bufs: dict = {}
+
+    def summed(names):
+        acc = [0.0] * full
+        for p in names:
+            for i, x in enumerate(bufs[p]):
+                acc[i] += x
+        return acc
+
+    for n in order:
+        node = by_id[n]
+        kind, params = node["kind"], node.get("params") or {}
+        if kind in ("osc", "sampler", "sample-in", "vst-instrument"):
+            v = gen_voice.get(n)
+            b = _render_voice(v, total, sample_rate) if v else []
+            bufs[n] = b + [0.0] * (full - len(b))
+            continue
+        if kind == "input":                    # a bus's entry: offline, nothing is sent
+            bufs[n] = [0.0] * full
+            continue
+        b = summed(preds[n]["in"])
+        if kind in ("mix", "output"):
+            g = _num(params.get("gain"), 1.0)
+            b = [x * g for x in b]
+        elif kind == "compressor":
+            side = summed(preds[n]["side"]) if preds[n].get("side") else None
+            b = _compressor(b, side, params, sample_rate)
+        elif kind == "vst-effect":
+            b = _apply_effect(b, {"kind": "vst-effect", **params}, sample_rate, padded=True)
+        else:
+            b = _apply_effect(b, {**params, "type": kind, "name": n}, sample_rate, padded=True)
+        bufs[n] = b[:full] + [0.0] * (full - len(b))
+    return summed([n for n in order if by_id[n]["kind"] == "output"])
+
+
+def _svf(buf: list, cutoff: float, res: float, mode: str, sample_rate: int) -> list:
+    """A topology-preserving state-variable filter (Zavalishin), 2026-11-22. The
+    engine's dsp::Svf, the same arithmetic. `cutoff` Hz, `res` 0..0.98."""
+    cutoff = min(max(cutoff, 10.0), sample_rate * 0.49)
+    g = math.tan(math.pi * cutoff / sample_rate)
+    k = 2.0 - 2.0 * min(max(res, 0.0), 0.98)
+    a1 = 1.0 / (1.0 + g * (g + k))
+    a2 = g * a1
+    a3 = g * a2
+    ic1 = ic2 = 0.0
+    out = []
+    for x in buf:
+        v3 = x - ic2
+        v1 = a1 * ic1 + a2 * v3
+        v2 = ic2 + a2 * ic1 + a3 * v3
+        ic1, ic2 = 2 * v1 - ic1, 2 * v2 - ic2
+        out.append(v2 if mode == "lowpass" else v1 if mode == "bandpass" else x - k * v1 - v2)
+    return out
+
+
+def _reverb(buf: list[float], wet: float, sample_rate: int,
+            tail_s: float = 1.2) -> list[float]:
     """A small Schroeder reverb: four parallel combs + two series allpasses,
-    tail included (~1.2 s). Simple and unmistakably a room."""
+    tail included (~1.2 s; `tail_s` = 0 when the caller already padded the buffer).
+    Simple and unmistakably a room."""
     wet = min(max(wet, 0.0), 1.0)
     if not buf or wet == 0.0:
         return list(buf)
-    tail = int(1.2 * sample_rate)
+    tail = int(tail_s * sample_rate)
     n = len(buf) + tail
     src = buf + [0.0] * tail
     combs = [(int(t * sample_rate), g) for t, g in
@@ -206,11 +385,21 @@ def _reverb(buf: list[float], wet: float, sample_rate: int) -> list[float]:
 # VST2 search paths — mirrors the author's FL Studio plugin manager (2026-07-08),
 # including their own downloads (CustomVSTs). Scanned RECURSIVELY: plugins often
 # live in vendor subfolders. VST3/CLAP are not loadable (RemoteVstPlugin is VST2).
-_VST_DIRS = [Path("C:/Users/migri/Documents/Image-Line/CustomVSTs"),
-             Path("C:/Program Files/Common Files/VST2"),
-             Path("C:/Program Files/Image-Line/FL Studio 2025/Plugins/VST"),
-             Path("C:/Program Files/VstPlugins"),
-             Path("C:/Program Files/Steinberg/VstPlugins")]
+# No machine's paths in code (Void Mago's Iscariot, 2026-10-30): the person's own
+# folder comes from their home, Program Files from the environment, and
+# VLS_VST_PATH (os.pathsep-separated) adds or overrides.
+def _vst_dirs() -> list[Path]:
+    pf = Path(os.environ.get("ProgramFiles", "C:/Program Files"))
+    common = Path(os.environ.get("CommonProgramFiles", str(pf / "Common Files")))
+    extra = [Path(p) for p in os.environ.get("VLS_VST_PATH", "").split(os.pathsep) if p]
+    return extra + [Path.home() / "Documents" / "Image-Line" / "CustomVSTs",
+                    common / "VST2",
+                    pf / "Image-Line" / "FL Studio 2025" / "Plugins" / "VST",
+                    pf / "VstPlugins",
+                    pf / "Steinberg" / "VstPlugins"]
+
+
+_VST_DIRS = _vst_dirs()
 _VST_BLOCK = 256
 _VST_TAIL_S = 1.0                  # let releases/reverbs inside the plugin ring out
 # Denormal guard: a nyquist-frequency buzz at -80 dBFS mixed into every VST input
@@ -336,19 +525,26 @@ def _vst_effect(buf: list[float], fx: dict, sample_rate: int) -> list[float]:
     return out
 
 
-def render_samples(snapshot: dict[str, Any], *,
-                   sample_rate: int = SAMPLE_RATE) -> list[float]:
+def render_samples(snapshot: dict[str, Any], *, sample_rate: int = SAMPLE_RATE,
+                   loop: bool = False) -> list[float]:
     """Render a snapshot to float samples in [-1, 1] (mono): each voice dry, then its
     route's effect chain in order, then the additive sum, output gain, and the
     limiter. The window = the output node's `duration` when set (looping sequencers
-    fill it), else the last note end / raw sample tail; effect tails extend it."""
+    fill it), else the last note end / raw sample tail; effect tails extend it.
+
+    `loop` (2026-11-22, the character studio's ask 3): exactly one cycle that repeats without a
+    seam: everything that rings past the cycle's end (echoes, reverb, releases) is
+    folded back onto its start, as the native engine's loop render does."""
     end_s = float((snapshot.get("meta") or {}).get("duration_s") or 0.0)
-    has_tail = False
+    auto = not end_s                           # every voice decides the window, not
+    has_tail = has_reverb = False              # just the first (fixed 2026-11-22)
     for v in snapshot["voices"]:
-        if not end_s:
+        if auto:
+            spec = _env_spec(v.get("content") or {})
+            rel = spec[3] if spec else 0.0     # an ADSR release rings inside the window
             for n in v["notes"]:
                 if n["length_s"] > 0:
-                    end_s = max(end_s, n["start_s"] + n["length_s"])
+                    end_s = max(end_s, n["start_s"] + n["length_s"] + rel)
             if v["kind"] == "sample-in" and (v.get("sample") or {}).get("path"):
                 end_s = max(end_s, len(_load_sample(v["sample"]["path"],
                                                     sample_rate)) / sample_rate)
@@ -358,27 +554,51 @@ def render_samples(snapshot: dict[str, Any], *,
             if (fx.get("type") or "") in ("delay", "reverb") or \
                     fx.get("kind") == "vst-effect":
                 has_tail = True
+            if (fx.get("type") or "") == "reverb" and fx.get("kind") != "vst-effect":
+                has_reverb = True
+    cycle = int(round(end_s * sample_rate))
     if has_tail and end_s:
         end_s += 1.2                           # let echoes/releases ring out
     total = int(round(end_s * sample_rate))
-    mix = [0.0] * total
+    # a reverb's room needs another 1.2 s; every voice gets it BEFORE its chain, so
+    # each effect streams over the whole window (a delay's echoes feed the reverb's
+    # tail instead of stopping where the voice did) — as the streaming engine hears it
+    full = total + (int(round(1.2 * sample_rate)) if has_reverb else 0)
+    if snapshot.get("graph"):                  # the processor graph (2026-11-22)
+        if any(n["kind"] == "reverb" for n in snapshot["graph"]["nodes"]):
+            has_reverb = True
+        full = total + (int(round(1.2 * sample_rate)) if has_reverb else 0)
+        mix = _render_graph(snapshot, full, total, sample_rate)
+        if loop and cycle > 0:
+            folded = [0.0] * cycle
+            for i, s in enumerate(mix):
+                folded[i % cycle] += s
+            mix = folded
+        return [max(-1.0, min(1.0, s)) for s in mix]
+    mix = [0.0] * full
+    # each output is its own bus with its own gain (a stem); until 2026-11-22 every
+    # output's gain multiplied the whole mix
+    out_gain = {o.get("name"): _num(o.get("gain"), 1.0)
+                for o in snapshot.get("outputs") or []}
     for v in snapshot["voices"]:
         buf = _render_voice(v, total, sample_rate)
+        buf = buf + [0.0] * (full - len(buf))
         for fx in v.get("effects") or []:
-            buf = _apply_effect(buf, fx, sample_rate)
+            buf = _apply_effect(buf, fx, sample_rate, padded=True)
+        route = v.get("route") or []
+        g = out_gain.get(route[-1], 1.0) if route else 1.0
         for i, s in enumerate(buf):
             if i < len(mix):
-                mix[i] += s
+                mix[i] += s * g
             else:
-                mix.append(s)                  # an effect tail grew past the window
-    gain = 1.0
-    for o in snapshot.get("outputs") or []:
-        try:
-            gain *= float(o.get("gain", 1) or 1)
-        except (TypeError, ValueError):
-            pass
+                mix.append(s * g)              # an effect tail grew past the window
+    if loop and cycle > 0:                     # wrap every tail onto the top
+        folded = [0.0] * cycle
+        for i, s in enumerate(mix):
+            folded[i % cycle] += s
+        mix = folded
     # the tier-3 limiter: nothing leaves this function outside full scale
-    return [max(-1.0, min(1.0, s * gain)) for s in mix]
+    return [max(-1.0, min(1.0, s)) for s in mix]
 
 
 def write_wav(samples: list[float], path: str | Path, *,
@@ -396,9 +616,9 @@ def write_wav(samples: list[float], path: str | Path, *,
 
 
 def render_wav(snapshot: dict[str, Any], path: str | Path, *,
-               sample_rate: int = SAMPLE_RATE) -> Path:
+               sample_rate: int = SAMPLE_RATE, loop: bool = False) -> Path:
     """snapshot → WAV file. The whole backend in one call."""
-    return write_wav(render_samples(snapshot, sample_rate=sample_rate), path,
+    return write_wav(render_samples(snapshot, sample_rate=sample_rate, loop=loop), path,
                      sample_rate=sample_rate)
 
 

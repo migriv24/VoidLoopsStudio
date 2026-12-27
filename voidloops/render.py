@@ -68,21 +68,35 @@ def compile_render(proj, patch: Optional[str] = None) -> dict[str, Any]:
     mantle = _index_form_mantle(nodes, wires)
     reducer, signatures = _reducer_from_config(proj, mantle)
     render = from_net(reducer.reduce(to_net(mantle, signatures)), mantle_name="render")
+    bindings, controls = _live_bindings(nodes, wires)
     nodes = _apply_params(nodes, wires)
-    return _resolve_snapshot(proj, render, nodes, loop_notes)
+    snap = _resolve_snapshot(proj, render, nodes, loop_notes)
+    snap["controls"] = controls
+    snap["bindings"] = bindings
+    return snap
+
+
+# The spliced-name separator (see _expand_loops). Not `/`: Core reserves it.
+LOOP_SEP = "~"
 
 
 def _expand_loops(proj, nodes: dict, wires: list[dict],
                   seen: frozenset) -> tuple[dict, list[dict], dict]:
     """Flatten every Loop node: splice the referenced mantle's (recursively expanded)
-    graph in, names prefixed `<loop>/`, and re-anchor the Loop's boundary wires onto
-    the inner free ports (`inner.port` → node `<loop>/inner`, port `port`). Returns
+    graph in, names prefixed `<loop>~`, and re-anchor the Loop's boundary wires onto
+    the inner free ports (`inner.port` → node `<loop>~inner`, port `port`). Returns
     (nodes, wires, notes) where notes maps each spliced-in sequencer to its note list
     (prefetched from its home mantle — the resolve stage can't reach it by tag).
 
     CONTRACT (agreed with Void Core, 2026-07-07): this function + tests/test_loop.py
     are the REFERENCE SEMANTICS for the core's future data-form `expand` / general-LHS
-    rule design. Flag any behavioral refactor through the message channel first."""
+    rule design. Flag any behavioral refactor through the message channel first.
+
+    SEPARATOR (2026-11-22): spliced names use `~` (`<loop>~<inner>`), not `/`. Core
+    0.2.15 reserves `/` for its own composition namespace (`reduce/box.py`, contract §7)
+    and `to_net` refuses a rune name containing it. Core's `box.compose` is the
+    data-form expansion this function was the reference case for; migrating onto it is
+    recorded in okf/roadmap.md (L1) and goes through the message channel first."""
     nodes, wires, loop_notes = dict(nodes), [dict(w) for w in wires], {}
     while True:
         loop = next((n for n in nodes.values() if n["kind"] == LOOP_KIND), None)
@@ -99,7 +113,7 @@ def _expand_loops(proj, nodes: dict, wires: list[dict],
         inner, inner_wires, sub_notes = _expand_loops(proj, inner, inner_wires,
                                                       seen | {ref})
         inner_notes.update(sub_notes)
-        pf = f"{name}/"
+        pf = f"{name}{LOOP_SEP}"
         del nodes[name]
         for iname, n in inner.items():
             nodes[pf + iname] = {**n, "name": pf + iname}
@@ -114,9 +128,9 @@ def _expand_loops(proj, nodes: dict, wires: list[dict],
 
 
 def _reanchor(prefix: str, qualified: str) -> tuple[str, str]:
-    """A Loop boundary port `a.b(.c…)` → (node `<prefix>a(/b…)`, port = last part)."""
+    """A Loop boundary port `a.b(.c…)` → (node `<prefix>a(~b…)`, port = last part)."""
     parts = qualified.split(".")
-    return prefix + "/".join(parts[:-1]), parts[-1]
+    return prefix + LOOP_SEP.join(parts[:-1]), parts[-1]
 
 
 def _prefetch_notes(proj, mantle: str, inner_nodes: list[dict]) -> dict:
@@ -268,6 +282,10 @@ def _eval_control(node: str, nodes: dict, ctrl_in: dict,
 
     if kind == "value":
         return _float(content.get("value"))
+    if kind == "world-in":
+        # offline (and for the reference) a world control reads its default; the
+        # native engine reads the host's live value through the snapshot's bindings
+        return _float(content.get("default"))
     if kind == "time-of-day":
         ov = content.get("override")
         if ov is not None and str(ov).strip() != "":
@@ -311,6 +329,95 @@ def _apply_params(nodes: dict, wires: list[dict]) -> dict:
     return out
 
 
+def _control_expr(node: str, nodes: dict, ctrl_in: dict,
+                  _seen: frozenset = frozenset()) -> dict:
+    """The control graph rooted at `node`, serialized for the engine: the same tree
+    `_eval_control` walks, as data (`{"op": ...}`), so the native engine can
+    re-evaluate it every block with live world values. Same semantics, two places
+    (the engine's `eval_expr` is the other); tests/test_native.py holds them equal."""
+    if node in _seen:
+        raise ValueError(f"control cycle through {node!r}")
+    seen = _seen | {node}
+    kind = nodes[node]["kind"]
+    c = nodes[node]["content"] or {}
+
+    def inlet(name: str, default: float) -> dict:
+        src = ctrl_in.get((node, name))
+        return _control_expr(src, nodes, ctrl_in, seen) if src else             {"op": "const", "value": default}
+
+    if kind == "value":
+        return {"op": "const", "value": _float(c.get("value"))}
+    if kind == "world-in":
+        return {"op": "world", "name": _world_name(node, c),
+                "default": _float(c.get("default")), "min": _num_or(c.get("min"), 0.0),
+                "max": _num_or(c.get("max"), 1.0), "smooth": _num_or(c.get("smooth"), 0.05)}
+    if kind == "time-of-day":
+        ov = c.get("override")
+        return {"op": "time-of-day",
+                "override": None if ov is None or str(ov).strip() == "" else _float(ov)}
+    if kind in ("math", "compare"):
+        return {"op": kind, "fn": str(c.get("op") or ("add" if kind == "math" else "gt")),
+                "a": inlet("a", _float(c.get("a"))), "b": inlet("b", _float(c.get("b")))}
+    if kind == "map":
+        return {"op": "map", "in": inlet("in", 0.0),
+                "in_min": _float(c.get("in_min")), "in_max": _float(c.get("in_max")),
+                "out_min": _float(c.get("out_min")), "out_max": _float(c.get("out_max"))}
+    raise ValueError(f"{node!r} ({kind}) is not a control source")
+
+
+def _num_or(v, default: float) -> float:
+    """A field as a number, `default` when unset ("" / None) or not a number."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return default
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _world_name(node: str, content: dict) -> str:
+    """A world-in's control name: its `name` field, else the node's own name."""
+    return str(content.get("name") or "").strip() or node
+
+
+def _is_live(expr: dict) -> bool:
+    """Does this control expression read anything that changes while it plays?"""
+    op = expr.get("op")
+    if op == "world" or (op == "time-of-day" and expr.get("override") is None):
+        return True
+    return any(_is_live(expr[k]) for k in ("a", "b", "in") if isinstance(expr.get(k), dict))
+
+
+def _live_bindings(nodes: dict, wires: list[dict]) -> tuple[list[dict], list[dict]]:
+    """The snapshot's live half: every `p:<field>` wire whose control graph reads a
+    world-in (or the live wall clock) becomes a binding {node, field, expr} the
+    engine evaluates per block; and every world-in is declared as a control
+    {name, default, min, max, smooth}. `_apply_params` still folds the same graph
+    to one value, so an offline render hears the defaults."""
+    ctrl_in = {(w["to"], w["dst_port"]): w["from"]
+               for w in wires if w.get("signal") == "control"}
+    bindings = []
+    for (dst, port), src in sorted(ctrl_in.items()):
+        if not port.startswith("p:"):
+            continue
+        expr = _control_expr(src, nodes, ctrl_in)
+        if _is_live(expr):
+            bindings.append({"node": dst, "field": port[2:], "expr": expr})
+    controls, seen = [], set()
+    for name, n in sorted(nodes.items()):
+        if n["kind"] != "world-in":
+            continue
+        c = n["content"] or {}
+        cname = _world_name(name, c)
+        if cname in seen:
+            continue
+        seen.add(cname)
+        controls.append({"name": cname, "default": _float(c.get("default")),
+                         "min": _num_or(c.get("min"), 0.0), "max": _num_or(c.get("max"), 1.0),
+                         "smooth": _num_or(c.get("smooth"), 0.05)})
+    return bindings, controls
+
+
 def _fx_rules(proj) -> list[dict]:
     """Tag-routed effect rules, authored as data in `config.fx_rules` (a JSON string —
     the bus replacement: 'everything tagged X gets this effect')."""
@@ -336,9 +443,12 @@ def _resolve_snapshot(proj, render: dict, nodes: dict,
     duration_ticks = max((_int((nodes[o]["content"] or {}).get("duration"))
                           for o in outputs), default=0)
     fx_rules = _fx_rules(proj)
-    voices = []
+    voices, bus_routes = [], []
     for out in outputs:
         for gen, route in _pull_generators(out, inflows, kinds):
+            if kinds[gen] == "bus-in":         # a bus's entry: in the graph, not a voice
+                bus_routes.append(route)
+                continue
             seq = next((s for s in inflows.get(gen, [])
                         if kinds[s] in _EVENT_KINDS), None)
             clk = next((c for c in inflows.get(seq, []) if kinds[c] == "clock"),
@@ -354,9 +464,15 @@ def _resolve_snapshot(proj, render: dict, nodes: dict,
                            if kinds[s] == "sample-in"), None)
             if sample is None and kinds[gen] == "sample-in":
                 sample = gen
-            effects = [{"name": r, "kind": kinds[r], **nodes[r]["content"]}
-                       for r in route
-                       if NODE_KIND[kinds[r]].category == TRANSFORM]
+            # the route's effect chain, in order; a mix hop applies its gain here
+            # (until 2026-11-22 a mix's gain knob was silently ignored)
+            effects = []
+            for r in route:
+                if NODE_KIND[kinds[r]].category == TRANSFORM:
+                    effects.append({"name": r, "kind": kinds[r], **nodes[r]["content"]})
+                elif kinds[r] == "mix":
+                    effects.append({"name": r, "kind": "mix", "type": "gain",
+                                    "amount": (nodes[r]["content"] or {}).get("gain")})
             # tag-routed FX (the bus replacement): a rule's effect lands on every
             # voice whose generator or route carries the tag
             voice_tags = set()
@@ -367,6 +483,16 @@ def _resolve_snapshot(proj, render: dict, nodes: dict,
                     fx = {k: v for k, v in rule.items() if k != "tag"}
                     effects.append({"name": f"fx:{rule['tag']}", "kind": "effect",
                                     **fx})
+            # event-in: no notes of its own; the world plays it (the native engine)
+            trigger = None
+            if seq and kinds[seq] == "event-in":
+                c = nodes[seq]["content"] or {}
+                ln = _int(c.get("length")) or meta.ppqn
+                trigger = {"event": str(c.get("event") or seq),
+                           "pitch": _num_or(c.get("pitch"), 60.0),
+                           "length_s": ticks_to_seconds(ln, meta.ppqn, meta.bpm),
+                           "velocity": _num_or(c.get("velocity"), 100.0),
+                           "quantize": str(c.get("quantize") or "now")}
             voices.append({
                 "generator": gen, "kind": kinds[gen],
                 "content": nodes[gen]["content"],
@@ -376,8 +502,10 @@ def _resolve_snapshot(proj, render: dict, nodes: dict,
                            if sample else None),
                 "effects": effects,
                 "notes": notes, "route": route,
+                **({"trigger": trigger} if trigger else {}),
             })
     voices.sort(key=lambda v: v["generator"])
+    graph = _graph([v["route"] for v in voices] + bus_routes, nodes, kinds, fx_rules)
     return {
         "meta": {"ppqn": meta.ppqn, "bpm": meta.bpm,
                  "beats_per_bar": meta.beats_per_bar, "beat_unit": meta.beat_unit,
@@ -386,7 +514,86 @@ def _resolve_snapshot(proj, render: dict, nodes: dict,
                  if duration_ticks else 0.0},
         "voices": voices,
         "outputs": [{"name": o, **nodes[o]["content"]} for o in outputs],
+        "graph": graph,
     }
+
+
+_GENERATOR_KINDS = ("osc", "sampler", "sample-in", "vst-instrument")
+
+
+def _graph(routes: list[list[str]], nodes: dict, kinds: dict, fx_rules: list[dict]) -> dict:
+    """The snapshot's processor graph (2026-11-22; okf/concepts/processor-graph.md):
+    every node on a voice's route once, every hop once. A node's input is the sum
+    of its edges, so a `mix` is a real bus and an effect after it runs once on the
+    sum (until now each voice carried a private copy of its whole chain - the same
+    for linear effects, wrong for a limiter after a mix, and N times the work).
+
+    Tag-routed FX rules become nodes inserted right after the tagged node (before
+    it, when the tagged node is an output) - `fx:<tag>:<k>@<node>` - which is where
+    "everything through this node gets the effect" can be said in a graph.
+
+    Generators appear as nodes of their own kind (their voices carry the notes).
+    The `effects` list on each voice stays, as the 0.1 description."""
+    gnodes: dict[str, dict] = {}
+    edges: list[dict] = []
+    seen: set = set()
+
+    def add_node(name: str) -> None:
+        if name in gnodes:
+            return
+        k = kinds[name]
+        c = {key: val for key, val in (nodes[name]["content"] or {}).items() if key != "pos"}
+        if k in _GENERATOR_KINDS:
+            gnodes[name] = {"id": name, "kind": k, "params": {}}
+        elif k == "bus-in":
+            gnodes[name] = {"id": name, "kind": "input", "params": {}}
+        elif k == "effect":
+            gnodes[name] = {"id": name, "kind": str(c.get("type") or "gain").strip(), "params": c}
+        elif k in ("mix", "output"):
+            gnodes[name] = {"id": name, "kind": k, "params": {"gain": c.get("gain")}}
+        else:                                  # vst-effect, and kinds to come
+            gnodes[name] = {"id": name, "kind": k, "params": c}
+
+    def edge(a: str, b: str, port: str = "in") -> None:
+        if (a, b, port) not in seen:
+            seen.add((a, b, port))
+            edges.append({"from": a, "to": b, **({"port": port} if port != "in" else {})})
+
+    for route in routes:
+        for r in route:
+            add_node(r)
+        for a, b in zip(route, route[1:]):
+            edge(a, b)
+
+    for name in sorted(list(gnodes)):
+        tags = (nodes.get(name) or {}).get("tags") or []
+        chain = []
+        for t in tags:
+            for k, rule in enumerate(r for r in fx_rules if r.get("tag") == t):
+                rid = f"fx:{t}:{k}@{name}"
+                params = {key: val for key, val in rule.items() if key != "tag"}
+                gnodes[rid] = {"id": rid, "kind": str(params.get("type") or "gain").strip(),
+                               "params": params}
+                chain.append(rid)
+        if not chain:
+            continue
+        before = kinds.get(name) == "output"
+        ends = [e for e in edges if (e["to"] if before else e["from"]) == name]
+        for e in ends:                         # rewire the tagged node's hops through the chain
+            edges.remove(e)
+            seen.discard((e["from"], e["to"], e.get("port", "in")))
+        for a, b in zip(chain, chain[1:]):
+            edge(a, b)
+        if before:
+            for e in ends:
+                edge(e["from"], chain[0])
+            edge(chain[-1], name)
+        else:
+            edge(name, chain[0])
+            for e in ends:
+                edge(chain[-1], e["to"], e.get("port", "in"))
+    return {"nodes": [gnodes[k] for k in sorted(gnodes)],
+            "edges": sorted(edges, key=lambda e: (e["from"], e["to"], e.get("port", "in")))}
 
 
 def _midi_notes(node: dict, meta) -> list[dict]:
@@ -398,7 +605,7 @@ def _midi_notes(node: dict, meta) -> list[dict]:
     return read_midi_notes(path, ppqn=meta.ppqn)
 
 
-_EVENT_KINDS = NOTE_KINDS + ("midi-in",)
+_EVENT_KINDS = NOTE_KINDS + ("midi-in", "event-in")
 
 
 def _resolve_events(proj, node: str, nodes: dict, kinds: dict, inflows: dict,
@@ -465,7 +672,7 @@ def _pull_generators(sink: str, inflows: dict, kinds: dict,
     found = []
     for src in inflows.get(sink, []):
         cat = NODE_KIND[kinds[src]].category
-        if cat == GENERATOR or (cat == INPUT and kinds[src] == "sample-in"):
+        if cat == GENERATOR or (cat == INPUT and kinds[src] in ("sample-in", "bus-in")):
             found.append((src, [src] + route))
         elif cat in (COMBINE, TRANSFORM):
             found.extend(_pull_generators(src, inflows, kinds, route))

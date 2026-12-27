@@ -46,7 +46,7 @@ def test_group_preserves_the_music():
         assert _pitches(after) == before == [60, 64, 67]
         gen = after["voices"][0]
         assert gen["content"].get("wave") == "square"
-        assert f"{loop}/{osc}" == gen["generator"]
+        assert f"{loop}~{osc}" == gen["generator"]
 
 
 def test_group_drops_param_boundary_wires_but_succeeds():

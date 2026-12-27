@@ -937,3 +937,268 @@ its first line.
 
 **Roadmap:** a *Catch-up phase* (C0 done; C1 Core 0.2.14, C2 Maiz, C3 LAN editing)
 sits before the native build order, which resumes at milestone 2 afterwards.
+
+## 2026-11-22 — VLS becomes the family's audio library; the inbox is cleared
+
+The author: VLS should be **an audio library first**, all-encompassing, able to
+play on anything, the engine under Void Squid's games (live gameplay moving the
+synthesizers), with a larger verb vocabulary because it will be used like an API;
+and *"THIS is when we are starting the process to really becoming our own thing."*
+They also asked for the inbox to be read through and cleared, and for the newer
+family projects (Rancho, Hammer, …) to be surveyed through Void Mago.
+
+**The inbox (twelve messages).** Read end to end. Done and deleted (recorded here):
+Maiz's July reply (consumed 2026-07-16), Maiz *headless available* (adoption is
+C2/A12), Void Jelly *reactive game audio* (informational; built now as events and
+controls), Mago *void.json and catch-up* (done 2026-10-04), Iscariot's three flags
+(machine paths removed; Iscariot's scan verified all three fixed — the eleven in
+history are the author's call), Mago *name your repositories* (the three `requires`
+edges carry their addresses), Mago *Linux* (vsthost refuses off Windows with a
+sentence and its tests skip; the paths are gone; the seven `loop1/osc1` failures are
+fixed — Core 0.2.15 reserves `/`, spliced names use `~`), and Void Squid's question
+(yes — link `vls_audio`, or start `vls serve`; reply in `../VoidSquid`). Kept, marked
+IN PROGRESS: Void Core 0.2.14 (the working reference for C1, glyph declarations —
+not done), the character studio's two messages (asks 1–4 and the five-piece proposal built;
+the mixer's move onto VLS is A7; reply in `../ClientStudio`), Maiz's
+bounce-and-clock note (the clock stays #19). Also written: a question to Void Core
+about moving Loops onto `box.compose` (L1).
+
+**The family, read through Mago** ([family](/references/family-2026-11.md)): no
+project has audio drivers or an engine — Void Hammer is a hardware dictionary plus
+the family's networking, not drivers. Void Rancho is where the sample library
+belongs (A9). Void Manada's events and Onda/Ocean's quantities are natural
+event-in/world-in inputs.
+
+**Built** ([audio library](/concepts/audio-library.md), [device layer](/concepts/device-layer.md)):
+`native/audio/` — `vls_audio` (static and shared), the `vls` command line, 50
+engine checks — standing alone (no Maiz, no Core). First-party WASAPI and null
+backends, miniaudio as the compatibility backend; both real paths drove the
+author's Realtek output at 48 kHz. The host session from the character studio's proposal:
+slots in lock step, live replace, controls smoothed per block, world-in bindings
+re-evaluated per block, event-in notes quantized to the beat, cues on the bar,
+seamless loop renders. The native compile (`native/src/compile.cpp`) and the
+studio's audio panel: the shell plays what you edit, Space to play, edits heard on
+the loop, world sliders and event buttons to audition what a game will do.
+
+**The reference kept up the same day**: envelope (ADSR; unset = the old declick,
+sample-exact), noise, lowpass/highpass/bandpass, `world-in`, `event-in`, bindings,
+per-output gains, the loop render, `python -m voidloops snapshot|render|play`, and
+`voidloops/native.py`. `tests/test_native.py` renders snapshots both ways and holds
+the engine to the reference at 16-bit resolution. **Four reference bugs** found by
+porting and fixed: a mix's gain was ignored; every output's gain multiplied the
+whole mix; a set `0` read as unset (`float(x or d)`), so a gain could not reach
+silence; and with no output duration, only the first voice decided the window, so
+longer voices were cut. One parity lesson worth keeping: an oscillator's phase must
+be computed as `f*k/sr`, never accumulated — on a saw's or square's edge an
+accumulated ulp flips the wave.
+
+**Tests:** Python 101/101; native ctest 34/35 (the red one is Maiz's known
+`reduce_conformance`).
+
+## 2026-11-22 (later) — the core reworked, then the world audio mixer
+
+The author: continue — **core first** ("fundamentals are key"), then a live **world
+audio mixer**, "not a game mixer … this mixer could be used for anything, suppose
+like a theme park … we assume the world is creating sound, and we facilitate that
+process, while having control over how the sound is created. we have to think very
+abstract." Develop at a high enough level that new functionality integrates easily
+and VLS becomes a universal audio engine for any Void application.
+
+**What the core was missing** (found by reading it as a world would use it): every
+voice carried a private copy of its effect chain (a limiter after a mix limited
+each voice, a master reverb ran N times, sends and sidechains could not be said);
+output was fixed stereo; a loaded patch was exactly one playing thing; controls
+were only global.
+
+**The core, rebuilt** (`vls_audio` 0.2.0): the [processor graph](/concepts/processor-graph.md)
+(snapshots carry `graph`; nodes with ports; real buses; an extensible processor
+registry — a host-registered kind is tested; a sidechain compressor); **patches and
+instances** (templates spawned many times, recycled slots — 600 spawns through 256
+tested — free and transport clocks, virtual instances whose clocks keep running,
+live redefine of every instance); **local controls** shadowing globals; **N output
+channels** with a per-instance placement matrix and a device layer that pulls N;
+**groups** with readable levels; **buses and sends**. The reference got the graph
+the same day (`_graph`, `_render_graph`, `_compressor`) and parity holds through it,
+the sidechain included; the native compile emits the same graph; `bus-in` joined
+both glyph tables.
+
+**The [world audio mixer](/concepts/world-mixer.md)** (`vls/world.hpp`): emitters
+(instances placed in the world, with properties and perceptions —
+`emitter:distance/azimuth/audibility` handed to the patch as locals, so a patch
+decides what distance sounds like) and listeners (speaker layouts, attached or
+fixed: ears and a park's poles are one abstraction). Placement: lateral pan law for
+pairs, pairwise azimuth panning for 3+, DBAP for fixed layouts; rolloff models,
+spread, beds. Policies: a voice budget with virtual emitters, groups, ducking,
+world properties, shared rooms. Tested as a game and a theme park side by side.
+The studio's audio panel gained a top-down world view: drop the patch in as
+emitters around you and drag them.
+
+**A measurement that changed the plan.** 200 emitters each carrying a reverb ran at
+0.9x real time — not playable. The emitters themselves were cheap (3.6x without
+the reverb); the per-emitter room was the cost. That made **sends and buses** a core
+fundamental rather than a feature: with one shared room, 200 emitters run at 4.1x
+and the engine's full 255 instances at 3.0x (one thread).
+
+**Two judgment calls worth remembering.** (1) For a stereo pair, pairwise panning
+carried a source at 90° left the long way round the back (3:1, not hard left); a
+pair uses the lateral pan law instead. (2) A bound gain must ramp within the block,
+and processors must start where their bindings put them, or an instance spawned at
+intensity 0 blips.
+
+**Tests:** native suites starter / compile / audio 50 / core 44 / world 39 all
+green; Python 105/105.
+
+## 2026-11-22 (later still) — the author's answers: rules with music theory, two hearings, Latin OS
+
+The author answered developer questions #24–#26. **#26**: rules live with the
+client, the GUI authors them, and the library ships overridable defaults carrying
+convenient music theory (happy/sad arpeggios and melodies, and defaults). **#25**:
+audio construction is either individual (headphones, TVs, personal systems that
+mimic them) or communal (an audience), all speakers in one world; optimize for
+headphones and two speakers now. **#24**: "ideally, VLS is our main sound system
+for latinOS" — left to us; decided: VLS is the system engine and applications are
+its clients (recorded, not built).
+
+**Built.** [Music theory](/concepts/music-theory.md) (`vls/theory.hpp`): 16 scales,
+Roman-numeral progressions read diatonically, moods as a valence/energy plane with
+eight named points, arpeggios, melodies (chord tones on the beats, steps toward a
+contour, home on the tonic), basslines, pads, motifs; deterministic per seed.
+`music.*`: mood music composed and cued on the bar, the transport taking its tempo
+and restarting its beat grid there (a new engine ability: a cue with a tempo);
+motifs in key, on the beat, once (another: play-once instances). [World
+rules](/concepts/world-rules.md) (`vls/rules.hpp`): rules as data — trigger,
+condition in the control-expression language, verbs with templates — five defaults,
+client overrides that a removal undoes, a guard against rules that trigger
+themselves. Rules hear every event, so an event no patch listens for is still the
+world's. **Hearing**: individual pairs get interaural time (Woodworth), head shadow
+and a darker back; communal pairs are never panned hard; under both, a new engine
+primitive — a per-channel delay and shade on placement. The studio gained Theory
+and Rules panels; "write into the selected sequence" turns generated notes into
+ordinary note runes.
+
+**Tests:** native suites starter, compile, audio 50, core 44, world 39, theory 80 —
+all green; Python 106/106.
+
+## 2026-11-22 (last) — output modes formalized: individual and communal
+
+The author set the output-mode distinction down formally. **Individual**: one
+listener, a singular point in the world, audio generated relative to it
+(headphones walking through). **Communal**: no single reference — the system
+mimics the world itself for a crowd (a theme park's lands), dynamic but never
+tied to one listener. Build individual first; keep communal in the
+architecture.
+
+**The boundary, made explicit.** VLS must not control position information and
+must not own the world or its systems: the sound-generation system takes world
+and position data as INPUTS, exactly as the character studio's Playground keeps its
+"whose is what" table. The engine knows only instances and their placement
+matrices and cues; the world mixer (optional, host-side) consumes positions as
+verbs; the client owns the scene and is the only thing that moves it.
+
+**The defaults, pinned.** A blank, empty world (no emitters, listeners, groups,
+ducking, rules) and a center position (`{0,0,0}`, forward `{0,0,1}`, up
+`{0,1,0}`) — so a non-spatial song plays centered stereo and never constructs a
+World (the Session makes it lazily). Researched Wwise/FMOD, Unity/Unreal/Godot,
+OpenAL Soft, Steam Audio, Resonance Audio, Web Audio, Dolby Atmos, DBAP/VBAP —
+the universal lesson (host owns geometry; the audio engine transforms it) holds
+for us too. NEW [individual and communal output](/concepts/output-modes.md);
+cross-linked from the index and the world mixer.
+
+## 2026-11-22 (last) — song and soundscape, built as verbs
+
+The author settled the two authoring intents (#27–#33): a **song** anchors its
+moments to transport position ("X at Y") and is bounded or looping; a
+**soundscape** anchors its moments to world state and events ("when X, do Y")
+and is unbounded; time anchor is the line, responsiveness follows from it; two
+flags — `hearing` × `world.shared` — name the four sync cells; the shared clock
+is both (a shared transport for songs, world-state + event log + wall-clock for
+soundscapes); sfx stays a convention and "voice" is deferred; a **composition**
+is the container (one world + one or more songs).
+
+**Built** ([`vls/composition.hpp`](/native/audio/include/vls/composition.hpp),
+`src/composition.cpp`): `composition.*` (new/remove/set/list/status), `song.*`
+(new/remove/member/play/stop/seek/tempo/loop/list) and `soundscape.*`
+(start/stop/shared/status, plus the world verbs under the noun), wired into the
+session and `describe`. `soundscape.stop` pauses the world update;
+`soundscape.shared` records the sync flag (sync itself honestly not built).
+Tests: `composition_test.cpp` 29 checks; the full audio suite 5/5.
+
+## 2026-11-22 (last) — a leitmotif system, built
+
+A **leitmotif** is a reusable musical identity — not only melody: rhythm,
+harmonic progression, melodic contour, timbral fingerprint, or any combination.
+Built as structured data over the engine and the composition vocabulary
+([`vls/leitmotif.hpp`](/native/audio/include/vls/leitmotif.hpp),
+`src/leitmotif.cpp`): `leitmotif.declare`, `vary`/`transform` (transpose,
+modal, invert, retrograde, augment, diminish, displace, fragment, reharmonize,
+timbre — composable, reversible where musically meaningful, each derived motif
+linked to its `base`), `attach` (to a song, or as a scheduled statement),
+`transition` (measures two motifs and generates a bridging motif), `list` and
+`status`. The soundscape verbs: `add_motif`, `set_motif_transition`,
+`set_motif_state` (camelCase aliases accepted).
+
+**Transition quality** uses mathematical music theory: common-tone retention,
+voice-leading cost, **neo-Riemannian (PLR) distance** over the 24 major/minor
+triads (BFS on the Tonnetz), and metric alignment, combined into a 0..1 score.
+Statements render through the same snapshot path `music.motif` uses, so
+overlapping and key-changed statements simply mix; the session tick schedules
+and takes them down.
+
+**Tests:** `leitmotif_test.cpp` 41 checks (declare, variations, transition,
+soundscape states, overlapping key-changed statements render non-silently);
+the full audio suite is now 6/6. NEW [leitmotif](/concepts/leitmotif.md).
+
+## 2026-11-22 (last) — the project database and the Leitmotif tab
+
+**Persistent, Rancho-compatible storage.** Following Void Rancho's structure
+(inspected at `../VoidRancho`), leitmotifs, variations and soundscapes persist
+as **declared-glyph runes** in the Void Core state document the studio already
+saves — the artifact Rancho indexes, so a separate Void app (a Void Squid game)
+opens the same project file and reads the motifs by glyph and tag. Two content
+glyphs joined the set (`motif`, `soundscape` in `glyphs.cpp`); the scalar
+fields are typed columns, and complex fields (notes, transitions, states,
+rules) are hex-encoded because the dispatcher's `set` escapes `"` and `:`.
+`motif_db.hpp/cpp` does save/load round-trip through the state, and its JSON is
+the same shape the `leitmotif.*` verbs speak.
+
+**The Leitmotif tab** (`audio_panel.cpp::draw_leitmotif`, behind an ImGui tab in
+the Audio window): a piano roll (click to add/remove, length + velocity for the
+selected note), name/tonic/mode/BPM/beats/bar/timbre fields, declare/save,
+variations (transpose ±7, retrograde, inversion, augmentation — derived motifs
+persisted linked to their base), preview, and soundscape authoring (motifs,
+transitions, states, world-state rules) — with an honest capability line and
+inline errors. `app.cpp` binds the project Core into the panel.
+
+**Tests:** `motif_db_test.cpp` 18 checks; `vls_native` builds; the full native
+suite is 38/39 — the one red is Void Maiz's known `reduce_conformance`, not
+ours. NEW [project database](/concepts/project-database.md).
+
+## 2026-11-22 (last) — the first game linked: the sky game plays live; a motif statement's group
+
+From a character studio session (the author's permission to build in VLS, by its conventions). The game
+now links `vls_audio_static` and plays everything through one `Session`: four stems with `world-in`
+controls, sounds played once, noise synthesised through `event-in`, animal voices and beds placed by the
+world mixer, four leitmotifs with eleven variations and two generated transitions, stated by eight client
+rules (the mood-music, chime, success, failure and tension defaults disabled for it). Its interim mixer is
+retired. Its page: `../ClientStudio/okf/design/sound-and-leitmotifs.md`.
+
+- **Changed here:** `native/audio/src/leitmotif.cpp` spawns a statement in the group `motif`, as
+  `music.motif` does, so a host's music volume and ducking reach it. The 283 tests pass.
+- **Not yet measured** (your asks): latency, on-beat landing in play, CPU per voice; nobody has listened.
+  A message: `MESSAGE_FOR_VOIDLOOPSSTUDIO_client-linked-and-live-2026-11-22.md`.
+
+## 2026-11-25 — one score on a shared clock (from the character studio)
+
+From a character studio session (the author's permission to build in VLS, by its conventions). The author:
+*"configure the current VLS system and audio in general to the time and seed ... such that audio is same across
+multiplayer (other than the actual player and stuff, location, etc.)"*. Page: [one score on a shared
+clock](/concepts/shared-clock.md).
+
+- **Changed here** (`native/audio`): `seek` now moves the transport and its beat grid too (before, `transport_s`
+  and quantising stayed where they were), moves Free instances spawned with `shared_phase`, and enters the notes
+  already sounding part-way (`join_in_progress`: oscillator phase, envelope age, sample frame, a whole-loop
+  `sample-in`); `SpawnOptions::start_s` and `shared_phase` (and on `EmitterSpec`); `music.biome` takes `shared`;
+  `Engine::set_hours` / `hours` (the rules' context reads it too; NaN is the wall clock, the old behaviour).
+- **Tests**: `tests/shared_time_test.cpp` (23 checks); all 7 suites pass.
+- **Not yet**: a drift correction cuts and re-enters notes (a seam; a bar-line landing would hide it); notes that
+  wrap a cycle are not re-entered; the C ABI lacks the new faces.

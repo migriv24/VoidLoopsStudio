@@ -77,11 +77,11 @@ def test_loop_expands_with_its_notes():
         snap = compile_render(proj)
         assert len(snap["voices"]) == 1
         v = snap["voices"][0]
-        assert v["generator"] == f"{loop}/osc1"
-        assert v["sequencer"]["name"] == f"{loop}/sequencer1"
+        assert v["generator"] == f"{loop}~osc1"
+        assert v["sequencer"]["name"] == f"{loop}~sequencer1"
         assert v["clock"]["name"] == "clock1"            # the OUTER clock drives it
         assert [n["pitch"] for n in v["notes"]] == [60, 64, 67, 72]
-        assert v["route"] == [f"{loop}/osc1", "output1"]
+        assert v["route"] == [f"{loop}~osc1", "output1"]
 
 
 def test_loop_reuse_two_nodes_one_mantle():
@@ -99,7 +99,7 @@ def test_loop_reuse_two_nodes_one_mantle():
         snap = compile_render(proj)
         assert len(snap["voices"]) == 2
         gens = {v["generator"] for v in snap["voices"]}
-        assert gens == {"loop1/osc1", "loop2/osc1"}
+        assert gens == {"loop1~osc1", "loop2~osc1"}
         for v in snap["voices"]:                          # same mantle, same notes
             assert [n["pitch"] for n in v["notes"]] == [60, 64, 67, 72]
 
@@ -120,7 +120,7 @@ def test_nested_loops_expand_recursively():
         proj.wire(loop, out)
         snap = compile_render(proj)
         v = snap["voices"][0]
-        assert v["generator"] == f"{loop}/{wrapped}/osc1"
+        assert v["generator"] == f"{loop}~{wrapped}~osc1"
         assert [n["pitch"] for n in v["notes"]] == [60, 64, 67, 72]
 
 
@@ -158,7 +158,7 @@ def test_loop_patch_roundtrips_and_sounds(tmp_path: Path):
     with VoidLoopsProject(path) as reopened:
         reopened.cmd("use main")
         snap = compile_render(reopened)
-        assert snap["voices"][0]["generator"] == "loop1/osc1"
+        assert snap["voices"][0]["generator"] == "loop1~osc1"
         samples = render_samples(snap)                    # ...and it makes sound
         assert len(samples) > 0 and max(abs(s) for s in samples) > 0.1
 

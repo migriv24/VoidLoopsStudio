@@ -9,7 +9,10 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from voidloops.vsthost import REMOTE_EXE, RemoteVstPlugin
+import pytest
+
+vsthost = pytest.importorskip("voidloops.vsthost", reason="VST hosting is Windows-only")
+REMOTE_EXE, RemoteVstPlugin = vsthost.REMOTE_EXE, vsthost.RemoteVstPlugin
 
 OTT = Path("C:/Program Files/Common Files/VST2/OTT_x64.dll")
 

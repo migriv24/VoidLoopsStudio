@@ -60,13 +60,22 @@ const std::vector<Kind>& kinds() {
         {"midi", "MIDI", "time-event", {"length", "offset", "repeat", "transpose"},
          {{"clk", CLOCK}, {"arr", EVENTS, true}}, {{"notes", EVENTS}},
          {"transpose"}, 180, 96, {{"transpose", "knob:-24,24,0,1"}}},
-        {"osc", "Oscillator", "generator", {"wave", "tuning"},
+        // fields after `tuning` are content only (never params): a new `p:` inlet
+        // would shift the outlet's index and break every saved wire
+        {"osc", "Oscillator", "generator",
+         {"wave", "tuning", "attack", "decay", "sustain", "release", "pan"},
          {{"notes", EVENTS}}, {{"out", AUDIO}},
          {"tuning"}, 180, 116,
-         {{"wave", "combo:sine,saw,square,triangle"}, {"tuning", "knob:-24,24,0,1"}}},
-        {"sampler", "Sampler", "generator", {"root"},
+         {{"wave", "combo:sine,saw,square,triangle,noise"}, {"tuning", "knob:-24,24,0,1"},
+          {"attack", "number:0.001,0,10"}, {"decay", "number:0.01,0,10"},
+          {"sustain", "knob:0,1,1"}, {"release", "number:0.01,0,10"}, {"pan", "knob:-1,1,0"}}},
+        {"sampler", "Sampler", "generator",
+         {"root", "attack", "decay", "sustain", "release", "pan"},
          {{"notes", EVENTS}, {"sample", AUDIO}}, {{"out", AUDIO}},
-         {"root"}, 150, 96, {{"root", "knob:0,127,60,1"}}},
+         {"root"}, 150, 96,
+         {{"root", "knob:0,127,60,1"}, {"attack", "number:0.001,0,10"},
+          {"decay", "number:0.01,0,10"}, {"sustain", "knob:0,1,1"},
+          {"release", "number:0.01,0,10"}, {"pan", "knob:-1,1,0"}}},
         {"vst-instrument", "VST Instrument", "generator", {"plugin", "preset"},
          {{"notes", EVENTS}}, {{"out", AUDIO}}, {}},
         {"sample-in", "Sample", "input", {"path", "gain"},
@@ -75,10 +84,20 @@ const std::vector<Kind>& kinds() {
          {}, {{"notes", EVENTS}}, {}},
         {"time-of-day", "Time of day", "input", {"override"},
          {}, {{"out", CONTROL}}, {}},
+        // a named control the host (a game) sets; live in the engine, its default offline
+        {"world-in", "World in", "input", {"name", "default", "min", "max", "smooth"},
+         {}, {{"out", CONTROL}}, {}, 170, 96, {{"default", "number:0.01"}}},
+        // the world plays notes: a host event → a note, quantized to the clock
+        {"event-in", "Event in", "input", {"event", "pitch", "length", "velocity", "quantize"},
+         {}, {{"notes", EVENTS}}, {}, 170, 96,
+         {{"pitch", "number:1,0,127"}, {"velocity", "knob:0,127,100,1"},
+          {"quantize", "combo:now,1/16,1/8,beat,bar"}}},
+        // what other instances SEND here: a patch that starts with one is a bus
+        {"bus-in", "Bus in", "input", {}, {}, {{"out", AUDIO}}, {}},
         {"effect", "Effect", "transform", {"type", "amount", "feedback"},
          {{"in", AUDIO}}, {{"out", AUDIO}},
          {"amount", "feedback"}, 180, 116,
-         {{"type", "combo:gain,delay"},
+         {{"type", "combo:gain,delay,reverb,limiter,lowpass,highpass,bandpass"},
           {"amount", "knob:0,1,0.5"},
           {"feedback", "knob:0,0.99"}}},
         {"vst-effect", "VST Effect", "transform", {"plugin", "preset"},
@@ -111,6 +130,15 @@ const std::vector<Kind>& kinds() {
          {}, {}, {}, 0, 0, {}, nullptr, "to-param"},
         {"sample", "Sample", "content", {"path", "start", "gain"},
          {}, {}, {}, 0, 0, {}, nullptr, "to-instrument"},
+        // The leitmotif system's material (okf/concepts/leitmotif.md), stored as
+        // declared-glyph runes so Rancho indexes them and any Void app that
+        // registers the glyph reads them out of the project state document.
+        {"motif", "Leitmotif", "content",
+         {"name", "base", "kind", "tonic", "mode", "bpm", "beats_per_bar", "timbre", "transforms", "notes"},
+         {}, {}, {}, 0, 0, {}, nullptr},
+        {"soundscape", "Soundscape", "content",
+         {"name", "motifs", "transitions", "states", "rules", "shared"},
+         {}, {}, {}, 0, 0, {}, nullptr},
     };
     return k;
 }
@@ -179,6 +207,31 @@ std::string glyph_json(const Kind& k) {
 
 void register_glyphs(maiz::Core& core) {
     for (const Kind& k : kinds()) core.register_glyph(glyph_json(k));
+}
+
+bool port_at(const std::string& glyph, int index, PortInfo& out) {
+    for (const Kind& k : kinds()) {
+        if (glyph != k.glyph) continue;
+        if (index == 0) { out = {k.principal, "", false}; return true; }
+        int idx = 1;
+        for (const Port& p : k.inlets) {
+            if (index == idx++) { out = {p.name, p.signal, false}; return true; }
+        }
+        for (const char* f : k.params) {
+            if (index == idx++) { out = {std::string("p:") + f, CONTROL, false}; return true; }
+        }
+        for (const Port& p : k.outlets) {
+            if (index == idx++) { out = {p.name, p.signal, true}; return true; }
+        }
+        return false;
+    }
+    return false;
+}
+
+std::string glyph_category(const std::string& glyph) {
+    for (const Kind& k : kinds())
+        if (glyph == k.glyph) return k.category;
+    return "";
 }
 
 int port_index(const std::string& glyph, const std::string& port) {

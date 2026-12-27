@@ -17,7 +17,10 @@ from pathlib import Path
 from voidloops import VoidLoopsProject, compile_render
 from voidloops.backend import SAMPLE_RATE, render_samples
 from voidloops.model import CATEGORIES, NODE_KIND
-from voidloops.vsthost import REMOTE_EXE
+try:                                            # VST hosting is Windows-only; off Windows
+    from voidloops.vsthost import REMOTE_EXE    # the VST criterion skips, the rest still run
+except ImportError:
+    REMOTE_EXE = Path("/nonexistent/RemoteVstPlugin.exe")
 
 OTT = Path("C:/Program Files/Common Files/VST2/OTT_x64.dll")
 PPQN = 96
@@ -127,8 +130,10 @@ def test_5_tag_routed_fx_replace_busses(tmp_path: Path):
         proj.add_fx_rule("drums", type="reverb", amount=0.5)
         proj.add_fx_rule("drums", type="limiter", amount=0.4)
         snap = compile_render(proj)
-        fx = {v["generator"]: [e.get("type") for e in v["effects"]]
+        # the mix hop applies its own gain in the chain (2026-11-22); the tag rules are the rest
+        fx = {v["generator"]: [e.get("type") for e in v["effects"] if e.get("kind") != "mix"]
               for v in snap["voices"]}
+        assert all(v["effects"][0]["kind"] == "mix" for v in snap["voices"])
         assert fx[oscs[0]] == ["reverb", "limiter"]  # tagged: gets the chain
         assert fx[oscs[1]] == []                     # untagged: dry
         samples = render_samples(snap)

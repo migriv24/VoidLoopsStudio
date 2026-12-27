@@ -34,6 +34,18 @@ void register_glyphs(maiz::Core& core);
  * "prin" (or the content glyph's principal name) → 0; unknown → -1. */
 int port_index(const std::string& glyph, const std::string& port);
 
+/* The port at a glyph's net index (the inverse of port_index): its name, its
+ * signal ("" for the principal) and whether it is an outlet. False if none. */
+struct PortInfo {
+    std::string name, signal;
+    bool outlet = false;
+};
+bool port_at(const std::string& glyph, int index, PortInfo& out);
+
+/* A glyph's category (model.py CATEGORIES; "content" for content glyphs; ""
+ * for an unknown glyph). */
+std::string glyph_category(const std::string& glyph);
+
 /* The "i:j" relation joining src_glyph.out_port → dst_glyph.in_port.
  * Empty string if either port is unknown — never guess an index. */
 std::string relation(const std::string& src_glyph, const std::string& out_port,

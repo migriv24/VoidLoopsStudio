@@ -102,8 +102,24 @@ SAMPLE_GLYPH = {
     "fields": ["path", "start", "gain"],
     "ports": {"principal": "to-instrument", "aux": []},
 }
+# The leitmotif system's material (okf/concepts/leitmotif.md + project-database.md),
+# mirrored from native/src/glyphs.cpp so imported motifs can be written into the
+# project state document as first-class runes (Rancho-compatible: the motif glyph's
+# fields are the columns). Scalar fields stay plain; `notes`/`transforms` are
+# hex-encoded JSON strings (see native/src/motif_db.cpp), matching the native layer.
+MOTIF_GLYPH = {
+    "glyph": "motif", "label": "Leitmotif", "editor": "leitmotif",
+    "fields": ["name", "base", "kind", "tonic", "mode", "bpm",
+               "beats_per_bar", "timbre", "transforms", "notes"],
+    "ports": {"principal": "", "aux": []},
+}
+SOUNDSCAPE_GLYPH = {
+    "glyph": "soundscape", "label": "Soundscape", "editor": "soundscape",
+    "fields": ["name", "motifs", "transitions", "states", "rules", "shared"],
+    "ports": {"principal": "", "aux": []},
+}
 
-CONTENT_GLYPHS = [NOTE_GLYPH, AUTOMATION_GLYPH, SAMPLE_GLYPH]
+CONTENT_GLYPHS = [NOTE_GLYPH, AUTOMATION_GLYPH, SAMPLE_GLYPH, MOTIF_GLYPH, SOUNDSCAPE_GLYPH]
 
 
 # ── node glyphs: the coarse musical nodes of the signal-flow graph ─────────────────
@@ -220,10 +236,19 @@ NODE_KINDS = [
              editor="piano-window", category=TIME_EVENT,
              params=("transpose",)),
     # generators
-    NodeKind("osc", "Oscillator", ("wave", "tuning"),
+    # wave: sine saw square triangle noise (noise: white, 2026-11-22 — the character studio's
+    # wind, footsteps and whooshes). The ENVELOPE (attack/decay/release seconds,
+    # sustain level 0..1; 2026-11-22): all unset = the 5 ms declick inside the note,
+    # exactly as before; any set = an ADSR whose release rings AFTER note-off.
+    # `pan` (-1..1) places the voice in the stereo engine (the mono reference ignores it).
+    # New fields are content only, never params: native port indices are append-only
+    # and a new `p:` inlet would shift every saved wire's outlet index.
+    NodeKind("osc", "Oscillator", ("wave", "tuning", "attack", "decay", "sustain",
+                                   "release", "pan"),
              inlets=(Port("notes", EVENTS),), outlets=(Port("out", AUDIO),),
              category=GENERATOR, params=("tuning",)),
-    NodeKind("sampler", "Sampler", ("root",),      # root = the sample's home pitch
+    NodeKind("sampler", "Sampler", ("root", "attack", "decay", "sustain", "release",
+                                    "pan"),      # root = the sample's home pitch
              inlets=(Port("notes", EVENTS), Port("sample", AUDIO)),
              outlets=(Port("out", AUDIO),), category=GENERATOR,
              params=("root",)),
@@ -242,7 +267,29 @@ NODE_KINDS = [
     # pins it for reproducible renders/tests; empty = live.
     NodeKind("time-of-day", "Time of day", ("override",),
              inlets=(), outlets=(Port("out", CONTROL),), category=INPUT),
-    # transforms
+    # `world-in` (INPUT, 2026-11-22 — the character studio's proposal 1): a named control the
+    # HOST sets at model rate (`world:speed`, `fauna:whale_near`). Offline it reads
+    # its `default`; in the native engine it is live, smoothed per block (`smooth`
+    # seconds), and every param it reaches through the control graph moves with it.
+    NodeKind("world-in", "World in", ("name", "default", "min", "max", "smooth"),
+             inlets=(), outlets=(Port("out", CONTROL),), category=INPUT),
+    # `event-in` (INPUT, 2026-11-22 — proposal 2): the world plays notes. When the
+    # host sends `event` (`land`, `mote-caught`), the voice it feeds plays `pitch`
+    # for `length` ticks at `velocity`, quantized to the clock (`quantize`: now,
+    # 1/16, 1/8, beat, bar). The event's own velocity/pitch/pan ride on top. A
+    # sound effect is a small patch with one of these at its head.
+    NodeKind("event-in", "Event in", ("event", "pitch", "length", "velocity", "quantize"),
+             inlets=(), outlets=(Port("notes", EVENTS),), category=INPUT),
+    # `bus-in` (INPUT, 2026-11-22): what other instances SEND to this one. A patch
+    # that starts here is a BUS: a shared room reverb a whole plaza sends to, a
+    # radio's speaker. Offline nothing is sent, so it is silent; in the engine it
+    # is the sum of every send (okf/concepts/processor-graph.md).
+    NodeKind("bus-in", "Bus in", (),
+             inlets=(), outlets=(Port("out", AUDIO),), category=INPUT),
+    # transforms. type: gain (amount = multiplier), delay (amount = seconds,
+    # feedback = echo decay), reverb (amount = wet), limiter (amount = ceiling),
+    # and since 2026-11-22 the filters lowpass/highpass/bandpass (amount = cutoff Hz,
+    # feedback = resonance 0..0.98) — the same two knobs, read per type.
     NodeKind("effect", "Effect", ("type", "amount", "feedback"),
              inlets=(Port("in", AUDIO),), outlets=(Port("out", AUDIO),),
              category=TRANSFORM, params=("amount", "feedback")),

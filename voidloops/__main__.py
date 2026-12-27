@@ -14,7 +14,116 @@ from pathlib import Path
 from voidloops import VoidLoopsProject, pitch_name
 
 
+USAGE = """usage:
+  python -m voidloops snapshot <project.vlp.json> [--patch NAME] [-o out.json]
+      the compiled render snapshot (the realtime-boundary artifact) as JSON; sample
+      references resolved to absolute paths so any engine can open it
+  python -m voidloops render <project.vlp.json> <out.wav> [--patch NAME] [--loop]
+                     [--engine python|native] [--rate HZ] [--seconds N]
+      offline; --loop makes one seamless cycle (tails wrapped onto the start)
+  python -m voidloops play <project.vlp.json> [--patch NAME] [--seconds N]
+      live, through the native engine and this machine's output device
+  python -m voidloops --ui | --play | (no arguments: the demo)"""
+
+
+def _arg(args: list[str], flag: str, default=None):
+    if flag in args:
+        i = args.index(flag)
+        if i + 1 < len(args):
+            v = args[i + 1]
+            del args[i:i + 2]
+            return v
+    return default
+
+
+def _flag(args: list[str], flag: str) -> bool:
+    if flag in args:
+        args.remove(flag)
+        return True
+    return False
+
+
+def _snapshot(project: str, patch) -> dict:
+    """Compile a project's patch, with sample refs resolved for a foreign engine."""
+    from voidloops import compile_render, library
+    with VoidLoopsProject(project) as proj:
+        snap = compile_render(proj, patch)
+    for v in snap["voices"]:
+        smp = v.get("sample") or {}
+        path = smp.get("path")
+        if path and not Path(path).exists():
+            try:
+                smp["path"] = str(library.resolve(str(path)))
+            except (KeyError, ValueError, FileNotFoundError):
+                pass                           # left as written; the engine says it's missing
+    return snap
+
+
+def cli(argv: list[str]) -> int:
+    """The subcommands (the character studio's ask 4, 2026-11-21: render without importing
+    the package's internals). Returns a process exit code."""
+    import json
+    args = list(argv)
+    cmd = args.pop(0)
+    patch = _arg(args, "--patch")
+    if cmd == "snapshot":
+        out = _arg(args, "-o")
+        if not args:
+            print(USAGE)
+            return 2
+        text = json.dumps(_snapshot(args[0], patch), indent=1)
+        if out:
+            Path(out).write_text(text, encoding="utf-8")
+            print(f"snapshot -> {out}")
+        else:
+            print(text)
+        return 0
+    if cmd == "render":
+        engine = _arg(args, "--engine", "python")
+        rate = int(_arg(args, "--rate", "44100"))
+        seconds = float(_arg(args, "--seconds", "0"))
+        loop = _flag(args, "--loop")
+        if len(args) < 2:
+            print(USAGE)
+            return 2
+        snap = _snapshot(args[0], patch)
+        if engine == "native":
+            from voidloops import native
+            data = native.render_wav(snap, args[1], loop=loop, seconds=seconds, sample_rate=rate)
+            print(f"rendered (native) -> {data['path']}  {data['seconds']:.2f} s  peak {data['peak']:.3f}")
+        else:
+            from voidloops.backend import render_samples, write_wav
+            samples = render_samples(snap, sample_rate=rate, loop=loop)
+            if seconds:
+                samples = samples[:int(seconds * rate)]
+            write_wav(samples, args[1], sample_rate=rate)
+            print(f"rendered (python) -> {args[1]}  {len(samples) / rate:.2f} s")
+        return 0
+    if cmd == "play":
+        import time
+        from voidloops import native
+        seconds = float(_arg(args, "--seconds", "8"))
+        if not args:
+            print(USAGE)
+            return 2
+        with native.NativeEngine() as e:
+            e("load", slot="main", snapshot=_snapshot(args[0], patch))
+            dev = e("open")
+            print(f"playing on {dev['backend']}: {dev['name']} @ {dev['sample_rate']} Hz")
+            for w in e.warnings:
+                print(f"  note: {w}")
+            e("play")
+            time.sleep(seconds)
+            e("stop")
+            time.sleep(0.3)
+        return 0
+    print(USAGE)
+    return 2
+
+
 def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] in ("snapshot", "render", "play", "help", "-h", "--help"):
+        sys.exit(cli(sys.argv[1:]))
     with VoidLoopsProject() as proj:
         m = proj.meta
         print(f"Void Loops Studio (step 1) - on Void Core {proj.version}")

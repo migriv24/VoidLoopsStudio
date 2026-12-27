@@ -13,14 +13,19 @@ unambiguous). `search("kick")` finds; `resolve(ref)` yields the absolute path;
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Optional
 
 PLAYABLE = {".wav", ".ogg", ".flac", ".mp3", ".aiff"}
 
-LIBRARY_DIRS = [
-    Path("C:/Users/migri/Documents/Projects/lmms/data/samples"),   # the clone
-    Path("C:/Program Files/LMMS/data/samples"),                    # the install
+# No machine's paths in code (Iscariot, 2026-10-30): the LMMS clone is a family
+# sibling (`../lmms`, beside this checkout), the install comes from the environment,
+# and VLS_LIBRARY_PATH (os.pathsep-separated) adds the person's own folders first.
+_SIBLINGS = Path(__file__).resolve().parents[2]
+LIBRARY_DIRS = [Path(p) for p in os.environ.get("VLS_LIBRARY_PATH", "").split(os.pathsep) if p] + [
+    _SIBLINGS / "lmms" / "data" / "samples",                                         # the clone
+    Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "LMMS" / "data" / "samples",  # the install
 ]
 
 _index: Optional[dict[str, Path]] = None

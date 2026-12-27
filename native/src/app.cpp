@@ -10,7 +10,12 @@
  *
  * The project file is the native shell's own (default.native.vlp.json) until
  * the Python-era importer lands — see developer question #17.
+ *
+ * Sound (2026-11-22): the shell is a client of vls_audio, the family's audio
+ * library, like any game — see audio_panel.hpp. Space plays and stops; edits
+ * made while playing are heard on the loop.
  */
+#include "audio_panel.hpp"
 #include "faces.hpp"
 #include "glyphs.hpp"
 #include "style.hpp"
@@ -28,6 +33,7 @@
 #include "imgui_impl_opengl3.h"
 #include <GLFW/glfw3.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -137,6 +143,54 @@ int main() {
     refresh_undo_depth();
 
     bool dirty = false;
+
+    // ── sound: the shell as one client of the audio library ─────────────────
+    vls::AudioPanel audio;
+    audio.bind_core(core);   // the Leitmotif tab persists through the project Core
+    audio.log = [&](const std::string& level, const std::string& op, const std::string& msg) {
+        log.push_back({level, op, msg});
+    };
+    auto state = [&] { return core.export_state(); };
+    // generated notes (theory) into the selected sequence, as ordinary note runes
+    audio.write_notes = [&](const std::vector<vls::theory::TNote>& notes, int bars, std::string& err) {
+        const maiz::SceneNode* seq = nullptr;
+        for (const std::string& n : ed.selection) {
+            const maiz::SceneNode* sn = scene.find(n);
+            if (sn && (sn->glyph == "sequence" || sn->glyph == "sequencer" || sn->glyph == "midi")) { seq = sn; break; }
+        }
+        if (!seq) { err = "select a sequence (or sequencer, or midi) node first"; return false; }
+        const std::string name = seq->name;
+        const float sx = seq->x, sy = seq->y;
+        int ppqn = 96;
+        maiz::Result pr = core.dispatch("config get ppqn");
+        if (pr.ok && !pr.text().empty()) ppqn = std::max(1, std::atoi(pr.text().c_str()));
+        std::vector<std::string> old;   // its notes are replaced, not added to
+        for (const maiz::SceneNode& n : scene.nodes)
+            for (const std::string& t : n.tags)
+                if (t == "node:" + name) old.push_back(n.name);
+        for (const std::string& o : old) core.dispatch("rm " + o);
+        for (size_t i = 0; i < notes.size(); ++i) {
+            const auto& nt = notes[i];
+            const std::string nn = name + "_n" + std::to_string(i + 1);
+            core.dispatch("rune new note " + nn);
+            core.dispatch("setjson " + nn + " pitch " + std::to_string(nt.pitch));
+            core.dispatch("setjson " + nn + " start " + std::to_string((long)std::lround(nt.start * ppqn)));
+            core.dispatch("setjson " + nn + " length " + std::to_string(std::max(1L, (long)std::lround(nt.length * ppqn))));
+            core.dispatch("setjson " + nn + " velocity " + std::to_string(nt.velocity));
+            core.dispatch("setjson " + nn + " pos [" + std::to_string((int)(sx + (float)(i % 16) * 70)) + "," +
+                          std::to_string((int)(sy + 140 + (float)(i / 16) * 60)) + "]");
+            core.dispatch("tag " + nn + " +node:" + name);
+        }
+        core.dispatch("setjson " + name + " length " + std::to_string(bars * 4 * ppqn));
+        scene = maiz::project_scene(core);
+        refresh_undo_depth();
+        dirty = true;
+        audio.model_changed();
+        log.push_back({"theory", "write " + name, std::to_string(notes.size()) + " notes"});
+        return true;
+    };
+    const std::string bounce_dir = (path.parent_path() / "bounces").string();
+
     auto save_project = [&] {
         if (write_file(path, core.export_state())) dirty = false;
     };
@@ -144,7 +198,10 @@ int main() {
         maiz::Result r = core.dispatch(cmd);
         scene = maiz::project_scene(core); // the one-sync rule
         refresh_undo_depth();
-        if (r.ok) dirty = true;
+        if (r.ok) {
+            dirty = true;
+            audio.model_changed();   // heard on the loop, if playing
+        }
         return r;
     };
 
@@ -157,6 +214,11 @@ int main() {
 
         const bool ctrl_s = ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false);
         if (ctrl_s) save_project();
+        if (!ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
+            if (audio.playing()) audio.stop();
+            else audio.play(state());
+        }
+        audio.tick(state, glfwGetTime());
 
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->WorkPos);
@@ -179,19 +241,28 @@ int main() {
             apply_theme();
         }
         ImGui::SameLine(0, 24);
-        ImGui::TextDisabled("drag port: wire | shift+A: add | wheel: zoom | mid/right: pan | ctrl+S: save");
+        audio.draw_transport(state);
+        ImGui::TextDisabled("drag port: wire | shift+A: add | wheel: zoom | mid/right: pan | ctrl+S: save | space: play");
         maiz::CanvasIO cio = maiz::edit_canvas("vls-canvas", scene, ed, canvas_style,
                                                &palette, &faces);
         for (const auto& cmd : cio.commands) dispatch_and_reproject(cmd);
         ImGui::End();
 
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.78f, vp->WorkPos.y));
-        ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.22f, vp->WorkSize.y * 0.76f));
+        ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.22f, vp->WorkSize.y * 0.40f));
         ImGui::Begin("Inspector", nullptr,
                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse);
         maiz::CanvasIO iio = maiz::draw_inspector(scene, ed, &widgets);
         for (const auto& cmd : iio.commands) dispatch_and_reproject(cmd);
+        ImGui::End();
+
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.78f, vp->WorkPos.y + vp->WorkSize.y * 0.40f));
+        ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x * 0.22f, vp->WorkSize.y * 0.36f));
+        ImGui::Begin("Audio", nullptr,
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoCollapse);
+        audio.draw(state, bounce_dir);
         ImGui::End();
 
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x, vp->WorkPos.y + vp->WorkSize.y * 0.76f));
